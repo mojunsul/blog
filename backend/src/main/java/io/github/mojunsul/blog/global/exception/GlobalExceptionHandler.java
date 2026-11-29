@@ -50,10 +50,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 			ErrorCode.IMAGE_TOO_LARGE.status(), request);
 	}
 
-	// boundary 없음·잘린 본문처럼 multipart를 읽지 못한 경우. 처리하지 않으면 500이 된다
+	// 처리하지 않으면 500이 된다
 	@ExceptionHandler(MultipartException.class)
 	ProblemDetail handleMultipart(MultipartException e, HttpServletRequest request) {
-		log.warn("Multipart read failure: path={}", request.getRequestURI());
 		return ProblemDetailFactory.of(ErrorCode.INVALID_INPUT, request.getRequestURI(), List.of());
 	}
 

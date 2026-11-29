@@ -10,7 +10,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import io.github.mojunsul.blog.domain.image.entity.ImageType;
-import io.github.mojunsul.blog.domain.image.storage.ImageStorage;
 import io.github.mojunsul.blog.global.exception.BusinessException;
 import io.github.mojunsul.blog.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;

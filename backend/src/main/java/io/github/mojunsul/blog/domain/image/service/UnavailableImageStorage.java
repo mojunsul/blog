@@ -1,4 +1,4 @@
-package io.github.mojunsul.blog.domain.image.storage;
+package io.github.mojunsul.blog.domain.image.service;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;

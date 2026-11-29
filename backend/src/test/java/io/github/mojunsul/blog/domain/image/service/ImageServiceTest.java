@@ -16,7 +16,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 
 import io.github.mojunsul.blog.domain.image.entity.ImageType;
-import io.github.mojunsul.blog.domain.image.storage.ImageStorage;
 import io.github.mojunsul.blog.global.exception.BusinessException;
 import io.github.mojunsul.blog.global.exception.ErrorCode;
 
