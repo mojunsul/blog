@@ -12,7 +12,7 @@ backend/src/main/java/io/github/mojunsul/blog/
 │  ├ exception/       # ErrorCode, BusinessException, GlobalExceptionHandler, ProblemDetailFactory, ProblemDetailResponseWriter
 │  ├ init/            # AdminInitializer, LocalDataInitializer (ApplicationRunner)
 │  ├ logging/         # RequestIdFilter
-│  └ common/          # BaseTimeEntity, PageResponse
+│  └ common/          # BaseTimeEntity, PageResponse, ImageUrls(업로드 이미지 주소 형식, 8-4)
 └ domain/
    ├ post/
    │  ├ controller/   # PostController(공개), AdminPostController(관리자)
@@ -33,6 +33,11 @@ backend/src/main/java/io/github/mojunsul/blog/
    │  ├ repository/   # TagRepository, PostTagRepository
    │  ├ entity/       # Tag, PostTag, PostTagId
    │  └ dto/          # TagResponse
+   ├ image/           # 이미지 업로드 (8-4 `POST /admin/images`). DB 테이블이 없어 repository가 없다
+   │  ├ controller/   # AdminImageController
+   │  ├ service/      # ImageService, ImageStorage(인터페이스), OciImageStorage(prod), UnavailableImageStorage(prod 밖)
+   │  ├ entity/       # ImageType (형식 판정 enum, PostStatus처럼 도메인 값을 둔다)
+   │  └ dto/          # ImageUploadResponse
    └ auth/            # AuthController, AuthService, Admin·AdminRepository, RefreshToken·RefreshTokenRepository,
                       # scheduler/RefreshTokenCleaner (@Scheduled)
 

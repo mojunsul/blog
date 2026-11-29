@@ -37,7 +37,7 @@
     - 이 이슈의 설정(certbot 서비스, 443 블록, `.gitignore`)은 머지 전 구현 검증에서 서버로 확인해야 하므로, 최초 발급·첫 배포·확인 방법(12-3)은 기능 브랜치에서 한다: clone 뒤 `git checkout chore/#109-server-https`, 구현 세션이 push하면 `git pull`. PR이 머지되면 돌아가기 전에 브랜치 끝 SHA를 적어 두고(`git rev-parse HEAD`) `git checkout main && git pull`로 돌아간다. merge commit으로 머지하므로 main의 커밋은 브랜치와 다르고, 그사이 main에 다른 `infra/` 변경이 머지됐을 수 있다. `git diff <브랜치 끝 SHA> HEAD -- infra`가 비어 있으면 설정이 같으므로 컨테이너를 다시 띄우지 않고, 차이가 있으면 `docker compose -f infra/docker-compose.prod.yml up -d --force-recreate`로 모든 서비스를 다시 만든다. Nginx 설정(`nginx.conf`·`conf.d/`, 12-4)은 마운트만 되어 있어 compose 정의가 같으면 `up -d`가 컨테이너를 다시 만들지 않고, 파일 하나를 마운트한 `nginx.conf`는 git이 파일을 교체하면 reload로도 반영되지 않기 때문이다. nginx로 좁히지 않는 이유: 같은 차이에 다른 서비스의 마운트 파일이 섞여도 놓치지 않고, 한 번뿐인 절차라 수 초 다운타임은 문제되지 않는다 (`infra/.env`·`infra/certbot/`은 git이 추적하지 않아 브랜치를 바꿔도 남는다).
   - `.env`: `infra/.env.example`을 `infra/.env`로 복사해 채우고 `chmod 600`. 같은 값을 GitHub Secrets(12-6 표)에도 등록한다. 첫 자동 배포부터 deploy가 이 파일을 다시 쓴다.
   - 첫 배포 이미지는 서버에서 빌드한다: `infra/.env`에 `IMAGE_TAG=local`을 두고 `docker compose -f infra/docker-compose.prod.yml up -d --build`. 서버도 arm64라 그대로 빌드된다. 로컬에서 빌드해 GHCR에 수동 push하는 방식은 쓰기 토큰(PAT)을 따로 만들어 관리해야 해 택하지 않았다. `IMAGE_TAG`를 셸이 아니라 `.env`에 두는 이유: 이후 `up`·`run`에서 빠지면 `latest`를 GHCR에서 받으려다 실패한다. 첫 자동 배포부터 deploy가 커밋 SHA로 바꾼다 (12-6).
-  - 순서: 서버 준비 → DNS(12-3) → `.env` → 인증서 최초 발급(12-3) → 첫 배포 → Healthchecks.io 설정(12-9) → 갱신 cron(12-3) → OCI 설정(12-5). 두 crontab 줄에 ping URL이 들어가므로 Healthchecks.io 설정이 먼저다. 인증서가 없으면 nginx가 기동하지 못하므로 발급이 배포보다 먼저다. 기존 서버를 새 서버로 옮길 때(복구)는 첫 배포 대신 12-5 '복구'의 운영 DB 복구를 하고, 그 마지막 단계에서 백업 crontab을 다시 등록한다.
+  - 순서: 서버 준비 → DNS(12-3) → `.env` → 인증서 최초 발급(12-3) → 첫 배포 → Healthchecks.io 설정(12-9) → 갱신 cron(12-3) → OCI 설정(12-5) → 이미지 저장소 설정(12-10, 12-5의 동적 그룹을 쓴다). 두 crontab 줄에 ping URL이 들어가므로 Healthchecks.io 설정이 먼저다. 인증서가 없으면 nginx가 기동하지 못하므로 발급이 배포보다 먼저다. 기존 서버를 새 서버로 옮길 때(복구)는 첫 배포 대신 12-5 '복구'의 운영 DB 복구를 하고, 그 마지막 단계에서 백업 crontab을 다시 등록한다.
 - 모든 상주 서비스에 `restart: unless-stopped` (실행할 때만 뜨는 certbot은 제외, 12-3)
 - backend에 `healthcheck` 설정 (`/actuator/health`), nginx·frontend는 backend healthy 이후 기동 (`depends_on: condition: service_healthy`). nginx와 frontend 사이에는 순서를 두지 않는다: nginx는 업스트림 이름을 요청 때 확인하므로(12-4 '업스트림 이름 확인') frontend가 아직 없어도 기동하고, 그동안 `/`는 `502`다.
   - `curl -fsS http://localhost:8080/actuator/health`(JRE 이미지에 `curl`이 있다, 12-7), `interval: 10s`, `timeout: 3s`, `retries: 5`, `start_period: 60s`(작은 서버에서 JVM 기동과 Flyway가 끝나기 전 실패를 세지 않게)
@@ -103,7 +103,7 @@ nginx 이미지는 `nginx:1-alpine`(12-7과 같은 메이저 태그 원칙). `in
   - `server_tokens off;` (`Server: nginx`만 남는다. 업스트림의 `Server` 헤더는 Nginx가 기본으로 숨긴다)
   - 접근 로그 형식: 기본 `combined` 뒤에 `rt=$request_time rid=$request_id`를 붙인 `main`
   - gzip: `gzip on`, `gzip_types`에 `application/json`·`text/css`·`application/javascript`·`image/svg+xml`, `gzip_min_length 1024`. 주 대상은 `/api` JSON이다 (Spring은 압축하지 않는다). Next 응답은 Next가 직접 압축해 `Content-Encoding`이 있어 Nginx가 다시 압축하지 않는다.
-  - `client_max_body_size 2m;` — 글 작성·수정 요청 본문은 `content` 최대 100,000자 기준 약 600KB 이하다 (8-4). 기본값 1MB를 그대로 쓰지 않고 여유를 두어 명시한다.
+  - `client_max_body_size 2m;` — 글 작성·수정 요청 본문은 `content` 최대 100,000자 기준 약 600KB 이하다 (8-4). 기본값 1MB를 그대로 쓰지 않고 여유를 두어 명시한다. 이미지 업로드 한 곳만 아래 location에서 `6m`으로 늘린다.
   - 업스트림 이름 확인: `resolver 127.0.0.11 valid=10s;`(Docker 내장 DNS). `proxy_pass`에 호스트 이름을 그대로 쓰면 오픈소스 Nginx는 설정을 읽을 때 한 번만 확인해, frontend보다 먼저 뜨면 `host not found in upstream`으로 종료되고, 배포(12-6)로 backend·frontend 컨테이너만 다시 만들어 IP가 바뀌면 옛 IP로 보내 `502`가 이어진다. 그래서 `conf.d/blog.conf`의 `proxy_pass`는 변수로 써서 요청 때 확인하고 결과를 10초 캐시한다. `upstream` 블록의 `server ... resolve`(1.27.3 이상)는 메이저 태그(`1-alpine`)로는 버전을 보장하기 어렵고 국내 자료도 적고, 배포마다 nginx를 재시작하는 방식은 배포 절차가 늘고 기동 순서 문제가 남아 둘 다 택하지 않았다. 이름을 확인하지 못하면(컨테이너가 없을 때) `502`다.
   - rate limit zone (키 `$binary_remote_addr`, IP당)
     | zone | 대상 | `rate` | `burst` |
@@ -120,6 +120,7 @@ nginx 이미지는 `nginx:1-alpine`(12-7과 같은 메이저 태그 원칙). `in
   - `location /api/` → `proxy_pass http://$backend;` + `limit_req zone=api ...`
   - `location = /api/v1/auth/login` → 같은 `proxy_pass` + `limit_req zone=login ...` (이 location에는 `api` zone을 겹쳐 걸지 않는다)
   - `location ~ ^/api/v1/posts/[^/]+/views$` → 같은 `proxy_pass` + `limit_req zone=views ...` (`api` zone을 겹쳐 걸지 않는다). 접두사 location `/api/`에 `^~`가 없어 정규식이 맞으면 정규식 location이 쓰인다. 메서드를 나누지 않는 이유: 이 경로에는 POST 말고 쓸 메서드가 없다.
+  - `location = /api/v1/admin/images` → 같은 `proxy_pass` + `/api/`와 같은 `limit_req zone=api ...` + `client_max_body_size 6m;` (8-4 이미지 업로드: 파일 5MB + multipart 경계 여유, Spring `max-request-size`와 같은 값). 서버 전체 값을 올리지 않는 이유: 다른 API는 2MB로 충분하고, 큰 본문을 받는 곳을 인증이 필요한 한 경로로 좁힌다. `client_max_body_size`는 `proxy_set_header`와 달리 location에 두어도 `server` 블록의 다른 값을 끊지 않는다.
   - `location = /stats/script.js`, `location = /stats/api/send` → Umami (`set $umami umami:3000;`, 12-8)
   - `location /` → `proxy_pass http://$frontend;` + `proxy_buffering off;`. Nginx가 응답을 버퍼링하면 Next의 `Suspense` 스트리밍(11장 '렌더링 전략')이 끝날 때까지 묶여 나간다. Next 문서는 `next.config`에서 `X-Accel-Buffering: no` 헤더를 붙이는 방법도 들지만, 프록시 동작이라 Nginx 설정에 둔다.
   - `/actuator`, `/swagger-ui`, `/v3/api-docs`는 따로 막지 않는다. `/api/`로 시작하지 않아 `location /`(frontend)로 가고 Next의 404가 나간다 (3장).
@@ -180,7 +181,7 @@ nginx 이미지는 `nginx:1-alpine`(12-7과 같은 메이저 태그 원칙). `in
 
 **OCI 설정** (콘솔. 절차는 README. 12-2 '서버 준비'의 첫 배포 뒤에 한다). 1·3·4는 테넌시에 남아 최초 1회만 하고, 2(규칙의 OCID)와 5(호스트 crontab)는 인스턴스에 묶여 새 서버마다 다시 한다 (아래 '복구' 0·5단계).
 1. 버킷 `blog-backup`: 인스턴스와 같은 리전·루트 컴파트먼트, Standard 계층, Private(기본값), 버전 관리 끔.
-2. 동적 그룹 `blog-backup`(Default 도메인): 규칙 `instance.id = '<인스턴스 OCID>'`. 인스턴스를 새로 만들면(새 서버) 규칙의 OCID를 새 인스턴스 것으로 바꾼다. 규칙이 그 OCID 하나뿐이라 이전 인스턴스는 그 즉시 권한을 잃는다 (백업도 실패한다). 두 서버를 함께 쓰는 기간은 없어 규칙에 둘을 같이 두지 않는다.
+2. 동적 그룹 `blog-backup`(Default 도메인): 규칙 `instance.id = '<인스턴스 OCID>'`. 인스턴스를 새로 만들면(새 서버) 규칙의 OCID를 새 인스턴스 것으로 바꾼다. 규칙이 그 OCID 하나뿐이라 이전 인스턴스는 그 즉시 권한을 잃는다 (백업도 실패한다). 두 서버를 함께 쓰는 기간은 없어 규칙에 둘을 같이 두지 않는다. 이미지 업로드(12-10)도 이 그룹에 정책을 더해 쓰므로, 바꾸면 업로드 권한도 함께 옮겨 간다.
 3. 정책(루트 컴파트먼트) 두 줄. 두 번째는 수명 주기 규칙이 객체를 지우는 데 필요하다 (없으면 규칙 저장이 거부된다). `<리전>`은 리전 식별자(예: `ap-chuncheon-1`).
    ```
    Allow dynamic-group blog-backup to manage objects in tenancy where all {target.bucket.name='blog-backup', any {request.permission='OBJECT_CREATE', request.permission='OBJECT_INSPECT', request.permission='OBJECT_READ'}}
@@ -430,5 +431,31 @@ main 머지 (deploy.yml)
 3. 백업 줄의 명령을 셸에서 한 번 실행해 종료 코드 0이고, `~/backup.log`에 `백업 완료` 줄, `blog-backup`의 마지막 ping이 방금이다.
 4. 알림: 각 체크에 `curl -fsS -m 10 <ping URL>/fail`(실패 신호)을 보내면 체크가 down이 되고 알림 메일이 온다. 이어서 `<ping URL>`을 보내면 up 메일이 온다.
 5. 다음 날: 두 체크의 마지막 ping이 각 예약 시각 무렵이고, 그사이 down 메일이 없다.
+
+
+### 12-10. 이미지 저장소 (Object Storage, M6)
+관리자가 올린 이미지(8-4 `POST /api/v1/admin/images`)를 OCI Object Storage 공개 버킷 `blog-images`에 둔다. backend가 OCI Java SDK와 인스턴스 주체로 올리고(1장), 방문자 브라우저와 frontend의 `next/image` 최적화기(11장)는 버킷의 공개 주소에서 바로 읽는다.
+
+- **공개 버킷 직접 주소**: 같은 도메인 경로(`/images/`)로 Nginx가 버킷을 프록시하면 저장소를 바꿔도 본문 주소가 유지되지만, Nginx에 외부 호스트 프록시·캐시 설정이 늘고 `next/image`가 원본을 자기 사이트 주소로 다시 받아야 해 `SITE_URL`에 기댄 이미지 설정이 생긴다. 직접 주소는 `next/image` 허용 패턴(호스트 와일드카드 + 버킷 경로)만으로 되고 리전·네임스페이스를 저장소에 두지 않는다.
+- 비밀값·환경변수를 더하지 않는다: 인증은 인스턴스 주체(12-5와 같다)이고 리전·네임스페이스는 SDK가 얻으며 버킷 이름은 코드 상수다. `infra/.env.example`, 12-6 Secrets 표, compose는 바뀌지 않는다. backend 컨테이너는 compose 기본 네트워크에서 인스턴스 메타데이터에 닿는다 (12-5 backup 컨테이너와 같은 네트워크).
+- 용량: Always Free Object Storage 20GB를 백업(12-5)과 함께 쓴다. 이미지는 지우지 않는다 (8-4 '삭제하지 않는다'). 콘솔의 버킷 크기를 가끔 본다.
+
+**OCI 설정** (콘솔. 절차는 README. 12-5 'OCI 설정' 뒤에 한다. 모두 테넌시에 남아 최초 1회만 하고, 새 서버는 12-5 'OCI 설정' 2의 동적 그룹 규칙만 바꾸면 된다)
+1. 버킷 `blog-images`: 인스턴스와 같은 리전·루트 컴파트먼트, Standard 계층, 버전 관리 끔, 수명 주기 규칙 없음. 만든 뒤 가시성을 Public으로 바꾸고 "객체 나열 허용"은 끈다 (`ObjectReadWithoutList`: 이름을 아는 객체만 읽힌다).
+2. 정책(루트 컴파트먼트, 12-5 정책과 같은 정책에 한 줄 더한다):
+   ```
+   Allow dynamic-group blog-backup to manage objects in tenancy where all {target.bucket.name='blog-images', request.permission='OBJECT_CREATE'}
+   ```
+   - 생성만 준다. 덮어쓰기(`OBJECT_OVERWRITE`)·삭제·목록이 없어 서버가 털려도 올린 이미지를 바꾸거나 지울 수 없다. 네임스페이스 조회(`getNamespace`)는 권한이 필요 없다.
+   - 동적 그룹 이름(`blog-backup`)을 이미지용으로 바꾸지 않는 이유: 그룹은 "이 인스턴스"라는 뜻이라 같고, 이름을 바꾸면 12-5 정책·복구 절차·README를 함께 고쳐야 한다.
+
+**확인 방법** (이슈 완료 조건. 리전·네임스페이스·OCID는 이슈 코멘트에 적지 않는다)
+- 머지 전(OCI 설정 뒤, 서버): 앱 변경 없이 backup 컨테이너(12-5)의 OCI CLI로 권한과 공개 범위를 본다. 작은 PNG를 서버 `~/check.png`에 두고(`scp`), 이름 `<이름>`은 `$(uuidgen | tr 'A-Z' 'a-z').png`로 정한다.
+  1. 업로드: `docker compose -f infra/docker-compose.prod.yml run --rm -T --user "$(id -u):$(id -g)" -v "$HOME/check.png:/tmp/check.png:ro" backup os object put --bucket-name blog-images --name <이름> --file /tmp/check.png --content-type image/png --no-multipart`가 성공한다.
+  2. 공개 읽기: `curl -sI https://objectstorage.<리전>.oraclecloud.com/n/<네임스페이스>/b/blog-images/o/<이름>`이 `200`이고 `Content-Type: image/png`. 이 주소가 8-4 `UPLOADED_IMAGE_URL_PATTERN`에 맞는다 (아래 로컬 화면 확인에 쓴다).
+  3. 목록 비공개: 같은 주소에서 `/o/<이름>`을 뺀 `.../b/blog-images/o/`가 `200`이 아니다 (객체 목록이 나오지 않는다).
+  4. 권한: 1의 명령 끝에 `--force`(덮어쓰기 확인을 묻지 않음)를 붙여 같은 이름으로 다시 실행하면 권한 오류로 실패하고, `run --rm -T backup os object delete --bucket-name blog-images --name <이름> --force`가 `BucketNotFound`(404)로 실패하며, 2의 `curl`은 그대로 `200`이다 (권한이 없을 때의 404는 12-5 '확인 방법'과 같다).
+- 로컬(구현 뒤): 업로드는 `503` 문구, 썸네일 표시는 위 2의 주소로 본다 (11장 '관리자 글 작성·수정'·'글 목록 페이지' 화면 확인). 로컬 운영 compose(12-4 '확인 방법')가 prod 프로필로 그대로 기동한다 (클라이언트를 첫 업로드 때 만든다, 8-4).
+- 머지 뒤(deploy 성공 후, 운영): 관리자 화면에서 썸네일과 본문 이미지를 하나씩 올려 `201`과 주소가 위 형식이고, 저장한 PUBLISHED 글의 목록 카드·상세 상단·본문에 이미지가 보이며 `og:image`가 그 주소다. `docker compose -p blog-prod logs backend`에 업로드 `INFO` 줄이 있다. 확인한 글은 지운다 (객체는 남는다).
 
 ---

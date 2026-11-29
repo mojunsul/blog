@@ -14,10 +14,10 @@
 | 5 | 백엔드 구조 | `docs/architecture/05-backend.md` | 도메인 단위 패키지·계층 구조, 백엔드 규칙(로컬 시드 데이터, 테스트 프로필), 로깅(요청 추적 ID), 관리자 계정 생성 |
 | 6 | DB 설계 | `docs/architecture/06-db.md` | 테이블 정의, 인덱스, FK 삭제 정책, 데이터 규칙(공개 조건, 발행 시각, 삭제, slug·태그 규칙, 조회수) |
 | 7 | API 공통 규칙 | `docs/architecture/07-api-conventions.md` | base path, 형식, 응답 래퍼, 필드 이름, 시간, 페이지네이션, 식별자, 수정(PUT), 상태 코드 |
-| 8 | API 명세 | `docs/architecture/08-api-spec.md` | 공개 API, 조회수 API(M6), 인증 API, 관리자 API(글·카테고리) 명세와 검증 규칙 |
+| 8 | API 명세 | `docs/architecture/08-api-spec.md` | 공개 API, 조회수 API(M6), 인증 API, 관리자 API(글·카테고리·이미지 업로드(M6)) 명세와 검증 규칙 |
 | 9 | 에러 응답 형식 (ProblemDetail, RFC 9457) | `docs/architecture/09-errors.md` | ProblemDetail 확장 형식, ErrorCode 목록, ProblemDetail 생성 코드 공유, ProblemDetail이 아닌 응답 |
 | 10 | 인증·보안 설계 | `docs/architecture/10-auth-security.md` | 토큰·쿠키, CSRF, 인증 흐름, 그 외 보안 규칙, Security 필터 설정, JWT와 로그인(Access·Refresh 토큰) |
 | 11 | 프론트엔드 구조 | `docs/architecture/11-frontend.md` | App Router 규칙, 렌더링 전략, 빌드 시 API 의존 제거, API 주소, 에러 처리, 날짜 표시, 글 목록·상세 페이지, 방문자 분석 스크립트, Markdown 렌더링, 테스트, 스크립트 |
-| 12 | 인프라와 배포 | `docs/architecture/12-infra.md` | 로컬 개발, 서버(OCI·로그 용량 제한), HTTPS, Nginx 설정, DB 백업, CI/CD, Docker 이미지, 방문자 분석(Umami), 실패 알림(Healthchecks.io) |
+| 12 | 인프라와 배포 | `docs/architecture/12-infra.md` | 로컬 개발, 서버(OCI·로그 용량 제한), HTTPS, Nginx 설정, DB 백업, CI/CD, Docker 이미지, 방문자 분석(Umami), 실패 알림(Healthchecks.io), 이미지 저장소(Object Storage 공개 버킷, M6) |
 | 13 | 마일스톤 | `docs/architecture/13-milestones.md` | M0~M6 단계별 내용·완료 기준과 진행 원칙 |
 | 14 | 변경 이력 | `docs/changelog.md` | 문서 변경 이력 (장별 파일이 아닌 별도 파일) |

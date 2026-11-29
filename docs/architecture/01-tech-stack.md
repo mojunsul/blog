@@ -21,6 +21,7 @@
 | Flyway | DB 스키마 마이그레이션 |
 | springdoc-openapi | Swagger UI, OpenAPI 명세 (로컬 전용) |
 | Spring Actuator | 헬스체크 (`health`만 노출) |
+| OCI Java SDK (Object Storage) | (M6) 이미지 업로드. 인스턴스 주체 인증이라 키가 없다 (8-4, 12-10). S3 호환 API + AWS SDK는 고정 키(Customer Secret Key)를 관리해야 해 택하지 않았다 (12-5와 같은 이유) |
 | JUnit5 + Testcontainers | 실제 PostgreSQL로 통합 테스트 |
 
 ### 데이터베이스
