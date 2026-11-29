@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { UPLOADED_IMAGE_URL_PATTERN } from "@/lib/image";
 import { MAX_SLUG_LENGTH, SLUG_PATTERN } from "@/lib/slug";
 import { parseTags, validateTags } from "@/lib/tags";
 
@@ -33,10 +34,7 @@ export const postSchema = z.object({
     .string()
     .trim()
     .max(500, "썸네일 URL은 500자 이하여야 합니다")
-    .refine(
-      (value) => value === "" || /^https?:\/\/[^\s\p{Cc}]+$/u.test(value),
-      "썸네일 URL은 공백 없는 http(s) 주소여야 합니다",
-    ),
+    .refine((value) => value === "" || UPLOADED_IMAGE_URL_PATTERN.test(value), "썸네일은 올린 이미지 주소여야 합니다"),
   content: z
     .string()
     .refine((value) => value.trim() !== "", "본문을 입력하세요")

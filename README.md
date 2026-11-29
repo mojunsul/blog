@@ -237,6 +237,24 @@ docker compose -f infra/docker-compose.prod.yml run --rm -T backup os object lis
    docker stop restore-test && rm ~/restore.dump
    ```
 
+## 이미지 업로드 (Object Storage)
+
+글 썸네일·본문 이미지는 관리자 화면에서 올리고 OCI 버킷 `blog-images`(Public)에 저장된다. 올린 객체는 지우지 않는다 (정리가 필요하면 콘솔에서 지운다).
+
+OCI 설정 (콘솔, 최초 1회. 위 'OCI 설정'의 동적 그룹 `blog-backup`을 그대로 쓴다)
+
+1. **버킷** `blog-images`: 인스턴스와 같은 리전·루트 컴파트먼트, Standard, 버전 관리 끔, 수명 주기 규칙 없음. 만든 뒤 가시성을 Public으로 바꾸고 "객체 나열 허용"은 끈다.
+2. **정책**(루트 컴파트먼트, 위 정책과 같은 정책에 한 줄 더한다). 생성 권한만 준다.
+   ```
+   Allow dynamic-group blog-backup to manage objects in tenancy where all {target.bucket.name='blog-images', request.permission='OBJECT_CREATE'}
+   ```
+
+이미지 안내
+
+- 휴대폰 사진은 올리기 전에 위치 정보(EXIF)를 지운다. 서버는 다시 인코딩하지 않아 그대로 공개된다.
+- 썸네일 권장 크기는 1200x630이다. 비율이 다르면 잘려 보인다.
+- JPEG, PNG, WebP, GIF만, 최대 5MB.
+
 ## 관리자 비밀번호 변경
 
 저장소 폴더(`~/blog`)에서:

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
@@ -7,6 +8,7 @@ import { Comments } from "@/components/post/Comments";
 import { PostMeta } from "@/components/post/PostMeta";
 import { PostViewTracker } from "@/components/post/PostViewTracker";
 import { getPost } from "@/lib/api/posts";
+import { isUploadedImageUrl } from "@/lib/image";
 import { RSS_ALTERNATE_TYPES } from "@/lib/rss";
 import { SITE_DESCRIPTION, SITE_OPEN_GRAPH, siteUrl } from "@/lib/site";
 import { isValidSlug } from "@/lib/slug";
@@ -32,6 +34,7 @@ export async function generateMetadata({ params }: PageProps<"/posts/[slug]">): 
       description,
       url: path,
       publishedTime: post.publishedAt,
+      ...(isUploadedImageUrl(post.thumbnailUrl) && { images: [{ url: post.thumbnailUrl }] }),
     },
   };
 }
@@ -61,6 +64,19 @@ async function Post({ params }: { params: PageProps<"/posts/[slug]">["params"] }
         viewCount={post.viewCount}
         className="mt-3 mb-8"
       />
+      {isUploadedImageUrl(post.thumbnailUrl) && (
+        <div className="relative mb-8 aspect-[1200/630]">
+          <Image
+            src={post.thumbnailUrl}
+            alt=""
+            fill
+            sizes="(max-width: 768px) 100vw, 768px"
+            className="object-cover"
+            loading="eager"
+            fetchPriority="high"
+          />
+        </div>
+      )}
       <PostViewTracker slug={post.slug} />
       <MarkdownRenderer content={post.content} />
       <section aria-label="댓글" className="mt-12">

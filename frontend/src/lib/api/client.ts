@@ -31,7 +31,9 @@ async function ensureCsrfToken(): Promise<string> {
 
 async function send(path: string, { method = "GET", body }: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = {};
-  if (body !== undefined) {
+  const isFormData = body instanceof FormData;
+  // FormData는 경계가 든 Content-Type을 브라우저가 붙인다
+  if (body !== undefined && !isFormData) {
     headers["Content-Type"] = "application/json";
   }
   if (method !== "GET" && method !== "HEAD") {
@@ -40,7 +42,7 @@ async function send(path: string, { method = "GET", body }: RequestOptions): Pro
   return fetch(`${BASE_URL}${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || isFormData ? (body as FormData | undefined) : JSON.stringify(body),
   });
 }
 

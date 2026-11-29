@@ -3,13 +3,15 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { type FieldErrors, useForm } from "react-hook-form";
 
 import { MarkdownPreview } from "@/components/admin/MarkdownPreview";
 import { getCategories } from "@/lib/api/admin-categories";
+import { uploadImage } from "@/lib/api/admin-images";
 import { createPost, getAdminPost, updatePost } from "@/lib/api/admin-posts";
 import { ApiError } from "@/lib/api/errors";
+import { insertImageMarkdown, validateImageFile } from "@/lib/image";
 import { parseTags } from "@/lib/tags";
 import { type PostValues, postSchema } from "@/schemas/post";
 import type { components } from "@/types/api";
@@ -34,6 +36,9 @@ const FORM_FIELDS = Object.keys(DEFAULT_VALUES) as (keyof PostValues)[];
 const LOAD_FAILURE_MESSAGE = "글을 불러오지 못했습니다. 새로고침해 주세요.";
 const POST_DELETED_MESSAGE = "글이 삭제되어 저장하지 못했습니다.";
 const SAVE_FAILURE_MESSAGE = "저장하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+const UPLOAD_FAILURE_MESSAGE = "이미지를 올리지 못했습니다. 잠시 후 다시 시도해 주세요.";
+const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
+const UPLOAD_DETAIL_CODES = ["INVALID_IMAGE", "IMAGE_TOO_LARGE", "IMAGE_STORAGE_UNAVAILABLE"];
 const INPUT_CLASS = "rounded border border-zinc-300 px-3 py-2 dark:border-zinc-700 dark:bg-transparent";
 
 function isUnauthorized(error: unknown): boolean {
@@ -74,7 +79,13 @@ export function PostForm({ id }: { id?: number }) {
   const [previewing, setPreviewing] = useState(false);
   const [previewContent, setPreviewContent] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState<"thumbnail" | "content" | null>(null);
+  const [thumbnailUploadError, setThumbnailUploadError] = useState<string | null>(null);
+  const [contentUploadError, setContentUploadError] = useState<string | null>(null);
   const focusContentAfterWrite = useRef(false);
+  const thumbnailFileInput = useRef<HTMLInputElement>(null);
+  const contentFileInput = useRef<HTMLInputElement>(null);
+  const contentTextarea = useRef<HTMLTextAreaElement | null>(null);
   const {
     register,
     handleSubmit,
@@ -82,6 +93,7 @@ export function PostForm({ id }: { id?: number }) {
     getValues,
     setError,
     setFocus,
+    setValue,
     formState: { errors, isSubmitting, isDirty },
   } = useForm<PostValues>({ resolver: zodResolver(postSchema), defaultValues: DEFAULT_VALUES });
 
@@ -190,10 +202,50 @@ export function PostForm({ id }: { id?: number }) {
     }
   }
 
+  async function upload(
+    target: "thumbnail" | "content",
+    event: ChangeEvent<HTMLInputElement>,
+    onSuccess: (url: string) => void,
+  ) {
+    const input = event.target;
+    const file = input.files?.[0];
+    // 같은 파일을 다시 고를 수 있게 비운다
+    input.value = "";
+    if (!file) return;
+    const setError = target === "thumbnail" ? setThumbnailUploadError : setContentUploadError;
+    setError(null);
+    const invalid = validateImageFile(file);
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
+    setUploading(target);
+    try {
+      onSuccess((await uploadImage(file)).url);
+    } catch (error) {
+      if (isUnauthorized(error)) return;
+      const known = error instanceof ApiError && error.code !== null && UPLOAD_DETAIL_CODES.includes(error.code);
+      setError(known ? error.detail : UPLOAD_FAILURE_MESSAGE);
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  function insertIntoContent(url: string) {
+    const textarea = contentTextarea.current;
+    if (!textarea) return;
+    const inserted = insertImageMarkdown(getValues("content"), textarea.selectionStart, textarea.selectionEnd, url);
+    setValue("content", inserted.value, { shouldDirty: true });
+    textarea.focus();
+    textarea.setSelectionRange(inserted.selectionStart, inserted.selectionEnd);
+  }
+
   function showPreview() {
     setPreviewContent(getValues("content"));
     setPreviewing(true);
   }
+
+  const contentField = register("content");
 
   return (
     <form
@@ -255,16 +307,53 @@ export function PostForm({ id }: { id?: number }) {
         <textarea {...register("summary")} rows={2} className={INPUT_CLASS} />
         {errors.summary && <span className="text-red-600">{errors.summary.message}</span>}
       </label>
-      <label className="flex flex-col gap-1 text-sm">
-        썸네일 URL
-        <input {...register("thumbnailUrl")} type="text" className={INPUT_CLASS} />
+      <div className="flex flex-col gap-1 text-sm">
+        <label htmlFor="post-thumbnail" className="flex flex-col gap-1">
+          썸네일 URL
+        </label>
+        <div className="flex gap-2">
+          <input {...register("thumbnailUrl")} id="post-thumbnail" type="text" className={`${INPUT_CLASS} flex-1`} />
+          <button type="button" disabled={uploading !== null || isSubmitting} onClick={() => thumbnailFileInput.current?.click()}>
+            {uploading === "thumbnail" ? "올리는 중..." : "이미지 올리기"}
+          </button>
+          <input
+            ref={thumbnailFileInput}
+            type="file"
+            accept={IMAGE_ACCEPT}
+            hidden
+            onChange={(event) =>
+              upload("thumbnail", event, (url) =>
+                setValue("thumbnailUrl", url, { shouldDirty: true, shouldValidate: true }),
+              )
+            }
+          />
+        </div>
         {errors.thumbnailUrl && <span className="text-red-600">{errors.thumbnailUrl.message}</span>}
-      </label>
+        {thumbnailUploadError && (
+          <span role="alert" className="text-red-600">
+            {thumbnailUploadError}
+          </span>
+        )}
+      </div>
       <div className="flex flex-col gap-1 text-sm">
         <div className="flex items-center gap-2">
           <label htmlFor="post-content" className="mr-auto">
             본문
           </label>
+          {!previewing && (
+            <>
+              <button type="button" disabled={uploading !== null || isSubmitting} onClick={() => contentFileInput.current?.click()}>
+                {uploading === "content" ? "올리는 중..." : "이미지 넣기"}
+              </button>
+              <input
+                ref={contentFileInput}
+                type="file"
+                accept={IMAGE_ACCEPT}
+                hidden
+                onChange={(event) => upload("content", event, insertIntoContent)}
+              />
+            </>
+          )}
           <button
             type="button"
             onClick={() => setPreviewing(false)}
@@ -282,13 +371,28 @@ export function PostForm({ id }: { id?: number }) {
             미리보기
           </button>
         </div>
-        <textarea {...register("content")} id="post-content" rows={20} hidden={previewing} className={`${INPUT_CLASS} font-mono`} />
+        <textarea
+          {...contentField}
+          ref={(element) => {
+            contentField.ref(element);
+            contentTextarea.current = element;
+          }}
+          id="post-content"
+          rows={20}
+          hidden={previewing}
+          className={`${INPUT_CLASS} font-mono`}
+        />
         {previewing && (
           <div className="rounded border border-zinc-300 p-4 dark:border-zinc-700">
             <MarkdownPreview content={previewContent} />
           </div>
         )}
         {errors.content && <span className="text-red-600">{errors.content.message}</span>}
+        {contentUploadError && (
+          <span role="alert" className="text-red-600">
+            {contentUploadError}
+          </span>
+        )}
       </div>
       {formError && (
         <p role="alert" className="text-sm text-red-600">
@@ -297,7 +401,7 @@ export function PostForm({ id }: { id?: number }) {
       )}
       <button
         type="submit"
-        disabled={isSubmitting}
+        disabled={isSubmitting || uploading !== null}
         className="self-start rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
       >
         저장
