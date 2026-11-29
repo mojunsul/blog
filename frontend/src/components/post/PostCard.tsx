@@ -20,7 +20,7 @@ export function PostCard({ post }: { post: PostSummary }) {
         <PostMeta category={post.category} publishedAt={post.publishedAt} tags={post.tags} className="mt-3" />
       </div>
       {isUploadedImageUrl(post.thumbnailUrl) && (
-        <Image src={post.thumbnailUrl} alt="" width={160} height={90} sizes="160px" className="shrink-0 object-cover" />
+        <Image src={post.thumbnailUrl} alt="" width={160} height={90} sizes="160px" className="h-[90px] w-40 shrink-0 object-cover" />
       )}
     </article>
   );
