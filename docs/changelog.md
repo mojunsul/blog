@@ -248,4 +248,4 @@
   - CSRF 제외를 `POST /api/v1/posts/*/views`로 한정하고 인증 없이 허용(10-2, 10-5). 방문자 브라우저에 `XSRF-TOKEN`이 생기는 것을 받아들임. `SecurityConfigTest`가 다른 경로·다른 메서드(`PUT`)·두 마디 경로의 `403`으로 한정을 확인(8-2)
   - Nginx `views` zone(`10r/m`, `burst=10 nodelay`)과 정규식 location, 확인 방법(12-4)
 - **v2.47**
-  - deploy 필수 Secret 검사(12-6): '서버 배포' 스텝 첫머리에서 `UMAMI_WEBSITE_ID`를 뺀 Secret이 비었으면 이름만 `::error::`로 출력하고 서버 접속 전에 실패. 빈 값이 compose `:?` 보간을 파일 전체에서 막아 Umami 값 누락에도 블로그가 롤백되던 문제(#163). Umami 값을 `:-`로 바꾸는 방식은 택하지 않음. 12-6 Secrets 표, 확인 방법(`workflow_dispatch --ref`), 12-8 '실패 처리' 반영, 11장 운영 연결 확인의 실패 원인 문구 수정
+  - deploy 필수 Secret 검사(12-6): '서버 배포' 스텝 첫머리에서 `UMAMI_WEBSITE_ID`를 뺀 Secret이 비었으면 이름만 `::error::`로 출력하고 서버 접속 전에 실패. 빈 값이 compose `:?` 보간을 파일 전체에서 막아 Umami 값 누락에도 블로그가 롤백되던 문제(#163). Umami 값을 `:-`로 바꾸는 방식은 택하지 않음. 12-6 Secrets 표, 확인 방법(`workflow_dispatch --ref`), 12-8 '실패 처리' 반영, 11장 운영 연결 확인의 실패 원인 문구 수정. 확인 방법은 필수 Secret 하나만 빠진 준비와 두 실행의 로그 기준을 명시, README '배포 결과 확인'에 롤백 없는 실패 추가
