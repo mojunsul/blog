@@ -56,6 +56,14 @@ jobs:
           UMAMI_APP_SECRET: ${{ secrets.UMAMI_APP_SECRET }}
           UMAMI_WEBSITE_ID: ${{ secrets.UMAMI_WEBSITE_ID }}
         run: |
+          missing=0
+          for name in DEPLOY_HOST DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS POSTGRES_PASSWORD JWT_SECRET ADMIN_USERNAME ADMIN_PASSWORD SITE_URL UMAMI_DB_PASSWORD UMAMI_APP_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret ${name}이 등록되지 않았다"
+              missing=1
+            fi
+          done
+          [ "$missing" = 0 ] || exit 1
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           (umask 077; printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key)

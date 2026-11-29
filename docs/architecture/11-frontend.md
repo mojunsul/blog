@@ -602,7 +602,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 2. `curl -s localhost:3000/sitemap.xml`: `<loc>http://localhost:3000/</loc>`(lastmod 없음), PUBLISHED 시드 글마다 `<loc>…/posts/{slug}</loc>`와 그 글 상세 API의 `updatedAt`과 같은 `<lastmod>`, DRAFT 글 없음, `/categories/backend` 있음·`/categories/infra`(글 없는 카테고리) 없음, `/tags/%EC%8A%A4%ED%94%84%EB%A7%81` 있음·`draft-only` 없음
 3. `SITE_URL`을 빼고 `next dev`를 다시 띄우면 두 경로가 `500`이고 `/`는 정상
 4. `.env.local` 없이 `npm run build` 성공 ('관리자 인증' 8번과 같다)
-5. 운영 연결: 'Metadata' 화면 확인 6·7과 같다 (Secret이 없으면 compose 변수 검사로 배포가 실패한다). 머지 후 deploy가 성공한 뒤 `curl -s https://blog.도메인/robots.txt`의 `Sitemap:`이 `https://blog.도메인/sitemap.xml`이고 `curl -s -o /dev/null -w '%{http_code}' https://blog.도메인/sitemap.xml`이 `200`이다.
+5. 운영 연결: 'Metadata' 화면 확인 6·7과 같다 (Secret이 없으면 deploy의 필수 Secret 검사로 배포가 실패한다, 12-6). 머지 후 deploy가 성공한 뒤 `curl -s https://blog.도메인/robots.txt`의 `Sitemap:`이 `https://blog.도메인/sitemap.xml`이고 `curl -s -o /dev/null -w '%{http_code}' https://blog.도메인/sitemap.xml`이 `200`이다.
 - 51건 이상(두 번째 페이지 호출)은 시드 글이 적어 화면에서 보지 않는다. 반복 조건은 `PageResponse`의 `hasNext` 하나다.
 
 ### RSS 피드·푸터 (`/rss.xml`)

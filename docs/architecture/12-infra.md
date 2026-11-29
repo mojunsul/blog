@@ -245,11 +245,16 @@ main 머지 (deploy.yml)
   | `DEPLOY_HOST` | 예약 공인 IP |
   | `DEPLOY_SSH_KEY` | 배포 전용 ed25519 개인 키 (공개 키는 서버 `ubuntu`의 `authorized_keys`, 비밀번호 없음) |
   | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 <IP>` 결과 (호스트 키 고정, `StrictHostKeyChecking`을 끄지 않는다) |
-  | `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SITE_URL`, `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`, `UMAMI_WEBSITE_ID` | 서버 `.env` 값 (12-2). `UMAMI_WEBSITE_ID`는 Umami 설치 뒤 등록한다(12-8 '설치', 그 전에는 빈 값이 들어간다). `UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET`도 아래 `SITE_URL`과 같은 이유로 이 값을 쓰는 변경이 머지되기 전에 등록한다. `SITE_URL`은 이 값을 쓰는 변경이 main에 머지되기 전에 등록한다 (없으면 배포 스크립트 3단계의 첫 compose 명령인 `pull`이 변수 검사에서 실패해 6단계 롤백으로 간다) |
+  | `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SITE_URL`, `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`, `UMAMI_WEBSITE_ID` | 서버 `.env` 값 (12-2). `UMAMI_WEBSITE_ID`는 Umami 설치 뒤 등록한다(12-8 '설치', 그 전에는 빈 값이 들어간다). `UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET`도 아래 `SITE_URL`과 같은 이유로 이 값을 쓰는 변경이 머지되기 전에 등록한다. `SITE_URL`은 이 값을 쓰는 변경이 main에 머지되기 전에 등록한다 (등록 전에 머지하면 아래 '필수 Secret 검사'에서 배포가 멈춘다) |
 - GitHub 러너의 IP는 고정되지 않으므로 22 포트는 `0.0.0.0/0`에 연다 (12-2 '서버 준비'). 비밀번호 로그인은 OCI Ubuntu 이미지 기본값대로 꺼져 있어 키로만 들어온다.
 
 **`.env` 동기화**: 원본은 GitHub Secrets 하나다. 배포마다 워크플로가 Secrets로 `.env` 내용을 만들어 서버로 보내고, 서버의 `.env`를 손으로 고치지 않는다 (고쳐도 다음 배포에서 덮어써진다). `POSTGRES_DB`·`POSTGRES_USER`는 compose 기본값(`blog`)을 쓰므로 보내지 않는다.
 - 값은 run 스텝의 `env:`로 받아 `printf 'POSTGRES_PASSWORD=%s\n...' "$POSTGRES_PASSWORD" ...`로 만들고 ssh 표준 입력으로 보낸다 (`umask 077; cat > ~/blog/infra/.env.next`). 명령 인자·`echo`·`set -x`로 다루지 않아 로그에 남지 않는다 (Actions의 시크릿 마스킹은 보조 수단). Actions는 스텝 로그 머리에 `env:` 목록과 액션의 `with:` 입력(예: `docker/login-action`의 `password`)을 `이름: ***`으로 출력하는데, 값이 출력된 것이 아니라 마스킹된 입력 목록이므로 허용한다 (아래 '확인 방법'의 로그 기준).
+
+**필수 Secret 검사**: '서버 배포' 스텝의 run 첫머리에서, 같은 스텝 `env:`로 받은 값 중 `UMAMI_WEBSITE_ID`(빈 값이 정상, 12-8)를 뺀 나머지(위 표의 `DEPLOY_*` 세 개와 `.env` 값 일곱 개)가 비었는지 본다. 빈 값마다 `::error::Secret <이름>이 등록되지 않았다` 한 줄(이름만, 값은 다루지 않는다)을 출력하고, 하나라도 있으면 서버에 접속하기 전에 종료 코드 1로 끝낸다 → 서버는 바뀌지 않고 워크플로 실패 메일이 간다 (6단계와 같다).
+- 이유: 등록하지 않은 Secret은 빈 문자열로 `.env`에 들어가고, compose의 `${VAR:?...}`는 빈 값도 오류로 보아 compose 파일 전체의 변수 보간이 실패한다. 그러면 Umami 값 하나가 빠져도 3단계의 첫 명령부터 실패해 블로그까지 롤백된다(Umami 실패를 무시하는 3단계 구분, 12-8 '실패 처리'가 닿지 않는다). 롤백은 앞 커밋으로 되돌아갈 뿐 원인을 알려 주지 않으므로, Secrets가 원본인 쪽에서 먼저 막고 빠진 이름을 바로 보인다. compose의 `:?`는 서버에서 손으로 compose를 실행할 때의 검사로 그대로 둔다.
+- Umami 값을 `${VAR:-}`로 바꿔 Umami만 실패하게 하는 방식은 택하지 않았다: 빈 비밀번호·`APP_SECRET`일 때의 동작이 `umami-db` 볼륨이 이미 초기화됐는지와 Umami 구현에 따라 달라지고, `SITE_URL` 같은 다른 필수 값의 누락은 여전히 롤백으로 간다.
+- 빌드·push 뒤에 검사한다: 목록을 이 스텝의 `env:` 하나에만 두려고 별도 스텝으로 앞당기지 않는다 (Secret 누락은 드물고, 늦어지는 것은 빌드 몇 분이다. push된 SHA 태그는 서버가 쓰지 않는다).
 
 **서버 스크립트** `infra/deploy.sh <SHA>`: 워크플로가 `.env.next`를 보낸 뒤 `ssh ... 'cd ~/blog && git fetch -q origin && git cat-file -e <SHA>:infra/deploy.sh && bash <(git show <SHA>:infra/deploy.sh) <SHA>'`로 실행한다 (배포할 커밋의 스크립트를 쓴다. `git show`가 실패하면 `bash`가 빈 스크립트를 받아 0으로 끝나므로 `cat-file -e`로 먼저 확인한다). `set -euo pipefail`.
 1. 롤백 지점 보관: `PREV=$(git rev-parse HEAD)`, `cp infra/.env infra/.env.prev`
@@ -285,6 +290,8 @@ main 머지 (deploy.yml)
     - 복원한 원문이 코드·라이브러리의 고정 문구 일부(예: `ADMIN_USERNAME`이 `admin`일 때 `/api/v1/admin` 경로)이면 우연한 일치로 통과다. 값이 들어가는 자리(`이름=값`, 명령 인자, 설정·환경 출력, 인증 헤더)이거나 원문을 복원할 수 없으면 값이 출력된 것으로 보고 실패다 (출력 경로를 고치고 다시 확인한다).
     - 통과로 본 줄은 이슈 코멘트에 스텝 이름과 출처 명령만 적는다 (Public 이슈라 Secret 값과 복원한 원문은 적지 않는다).
   - 경로 필터: 필터 밖 파일만 바꾼 커밋(예: README 커밋)을 그 커밋 하나만 담아 push한다 (push의 경로 필터는 push 전후 차이 전체로 판정하므로 필터 안 파일을 바꾼 커밋과 함께 push하면 실행된다). `gh run list --workflow deploy.yml --commit <SHA>`가 비어 있다.
+- 필수 Secret 검사(#163): 기능 브랜치에서 `gh workflow run deploy.yml --ref <브랜치>`로 실행한다 (`workflow_dispatch`는 main에 있는 워크플로를 브랜치의 정의로 돌린다. 임시 트리거가 필요 없다). 첫 실행 전에 필수 Secret이 정확히 하나만 빠지게 한다 (`UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET`가 둘 다 없는 지금은 `UMAMI_DB_PASSWORD`를 먼저 등록하고 `UMAMI_APP_SECRET`만 남긴다). 그 상태로 실행하면 '서버 배포' 스텝이 그 이름의 `::error::` 줄로 실패하고, 로그에 `배포 실패`·롤백 줄이 없으며, 서버의 '배포 상태 확인' 태그가 실행 전과 같다. 이어서 빠진 Secret을 모두 등록하고 다시 실행하면 성공하고 태그가 브랜치 SHA다 (머지 뒤 첫 main 배포가 main 커밋으로 되돌린다).
+  - 두 실행의 로그는 위 '로그' 기준(Secret 값 `grep`, `***` 줄 판정)으로 본다. 실패 실행의 `::error::` 줄은 이름만 담으므로 통과다.
 - 머지 후: main 머지 커밋의 deploy가 성공하고 태그가 머지 커밋 SHA다.
 
 - Flyway 마이그레이션은 backend 기동 시 자동 실행된다. 마이그레이션은 이전 버전 코드와도 호환되게 작성한다 (컬럼 삭제는 코드 배포 이후 별도 마이그레이션으로).
@@ -373,6 +380,7 @@ main 머지 (deploy.yml)
 **실패 처리**
 - `umami`·`umami-db`가 내려가면 `/stats/script.js`·`/stats/api/send`가 `502`다. 스크립트는 페이지 렌더링을 막지 않게 불러오므로(11장) 블로그 화면은 그대로이고, 그동안의 방문만 기록되지 않는다. 재시도하지 않는다. `restart: unless-stopped`가 프로세스 종료를 되살린다.
 - 배포(12-6 3·6단계) 중 Umami 쪽 `up -d`가 실패해도(이미지 받기 실패, `umami-db`가 healthy가 되지 않아 `dependency failed to start`, 호스트 3001 사용 중 등) 블로그 배포는 성공·롤백 판정에 영향을 받지 않고 워크플로 로그에 오류만 남는다. 그동안은 위와 같이 방문만 기록되지 않는다. 원인을 고친 뒤 서버에서 `docker compose -f infra/docker-compose.prod.yml up -d umami umami-db`로 올린다 (다음 배포도 다시 시도한다). Umami를 들인 이 변경을 롤백하면 이전 커밋의 compose에 Umami가 없어 Umami `up -d`가 서비스 없음으로 실패하고(무시된다), 이미 만든 Umami 컨테이너는 그대로 남는다.
+- `UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET` Secret을 등록하지 않은 경우는 위 Umami 실패와 다르다: compose 변수 보간이 파일 전체를 막아 블로그 서비스도 올릴 수 없으므로, deploy가 서버에 접속하기 전에 멈춘다 (12-6 '필수 Secret 검사'). 등록하고 `workflow_dispatch`로 다시 실행한다.
 - 수집 요청이 `429`·`502`여도 스크립트가 오류를 화면에 내지 않는다. 방문 기록 한 건이 빠질 뿐이라 따로 처리하지 않는다.
 - `UMAMI_WEBSITE_ID`가 틀린 값이면 스크립트는 불러오지만 Umami가 수집을 받지 않아 통계가 쌓이지 않는다. 프론트는 형식을 검사하지 않고, 아래 확인 방법으로 알아챈다.
 - 감시는 하지 않는다. 내려가도 방문 기록만 빠지고, 사이트 업타임 감시를 두지 않는 이유(12-9)와 같다.
