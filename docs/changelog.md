@@ -249,3 +249,11 @@
   - Nginx `views` zone(`10r/m`, `burst=10 nodelay`)과 정규식 location, 확인 방법(12-4)
 - **v2.47**
   - deploy 필수 Secret 검사(12-6): '서버 배포' 스텝 첫머리에서 `UMAMI_WEBSITE_ID`를 뺀 Secret이 비었으면 이름만 `::error::`로 출력하고 서버 접속 전에 실패. 빈 값이 compose `:?` 보간을 파일 전체에서 막아 Umami 값 누락에도 블로그가 롤백되던 문제(#163). Umami 값을 `:-`로 바꾸는 방식은 택하지 않음. 12-6 Secrets 표, 확인 방법(`workflow_dispatch --ref`), 12-8 '실패 처리' 반영, 11장 운영 연결 확인의 실패 원인 문구 수정. 확인 방법은 필수 Secret 하나만 빠진 준비와 두 실행의 로그 기준을 명시, README '배포 결과 확인'에 롤백 없는 실패 추가
+- **v2.48**
+  - 이미지 업로드(8-4 `POST /api/v1/admin/images`, M6): multipart 파트 `file`을 서버가 받아 앞부분 바이트로 JPEG·PNG·GIF·WebP를 판정(파트 `Content-Type`·파일 이름 무시, SVG 제외)하고 5MB 이하만 `{UUID}.{확장자}`로 Object Storage에 올려 `201` `{url}`. 검사 순서와 결과(`415`·`413` `IMAGE_TOO_LARGE`·`400` `INVALID_INPUT`/`INVALID_IMAGE`·`503` `IMAGE_STORAGE_UNAVAILABLE`·`500`). Pre-Authenticated Request는 서버가 내용을 보지 못해 택하지 않음
+  - `ImageStorage` 구현을 프로필로 나눔: prod는 OCI Java SDK + 인스턴스 주체(클라이언트는 첫 업로드 때 생성), prod 밖은 항상 `503`. 객체는 지우지 않음
+  - `thumbnailUrl`은 업로드 이미지 주소 형식(`ImageUrls.UPLOADED_IMAGE_URL_PATTERN`)만 받음. 이전 외부 주소는 지우지 않고 공개 화면에서 썸네일 없음으로 봄 (8-4)
+  - ErrorCode `INVALID_IMAGE`·`IMAGE_TOO_LARGE`·`IMAGE_STORAGE_UNAVAILABLE` (9장), 5장 `domain/image` 패키지, 1장 OCI Java SDK
+  - 프론트(11장): 관리자 폼의 "이미지 올리기"(썸네일)·"이미지 넣기"(본문, `![이미지 설명](url)` 삽입)와 결과 표, `client.ts`의 `FormData` 전송, 썸네일을 `PostCard`·글 상세 상단에 `next/image`로 표시하고 `og:image`에 넣음, `images.remotePatterns`, `lib/image.ts` 단위 테스트
+  - 12-10 이미지 저장소: 공개 버킷 `blog-images`(목록 비공개), 12-5 동적 그룹에 생성 권한만 더함, 환경변수·Secret 추가 없음, 확인 방법. Nginx는 업로드 location만 `client_max_body_size 6m` (12-4). 같은 도메인 `/images` 프록시는 Nginx·`next/image` 설정이 늘어 택하지 않음
+  - 설계 검증 반영: 7장 형식에 이미지 업로드만 `multipart/form-data` 예외, 5장 관리자 행위 로그에 이미지 업로드, 11장 상세 썸네일은 `preload` 대신 `loading="eager"` + `fetchPriority="high"`·썸네일 제어 문자 확인 제거·`lib/` 트리에 `image.ts`·`api/admin-images.ts`, 12-4 '확인 방법'에 업로드 location 본문 크기 확인

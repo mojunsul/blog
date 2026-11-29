@@ -56,6 +56,9 @@ import io.github.mojunsul.blog.global.exception.GlobalExceptionHandler;
 class AdminPostControllerTest {
 
 	private static final String URL = "/api/v1/admin/posts";
+	private static final String UUID_NAME = "3f2b8c1e-4d5a-4b6c-8e7f-0a1b2c3d4e5f.png";
+	private static final String UPLOADED_URL = "https://objectstorage.ap-chuncheon-1.oraclecloud.com/n/axabc123/b/blog-images/o/"
+		+ UUID_NAME;
 
 	@Autowired
 	MockMvc mockMvc;
@@ -362,26 +365,26 @@ class AdminPostControllerTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"javascript:alert(1)", "data:text/html,x", "ftp://a.com/a.png", "//a.com/a.png",
-		"a.com/a.png", "http://", "https://a.com/a b.png", "https://a.com/a\\tb.png", "https://a.com/a\\u0000b",
-		"HTTP://a.com/a.png"})
-	void thumbnailUrl이_http_URL이_아니면_400이다(String url) throws Exception {
+	@ValueSource(strings = {"javascript:alert(1)", "data:text/html,x", "https://a.com/a.png", "http://a.com/a.png",
+		"https://objectstorage.r-1.oraclecloud.com/n/ns/b/other/o/" + UUID_NAME,
+		"https://objectstorage.r-1.oraclecloud.com/n/ns/b/blog-images/o/a.png"})
+	void thumbnailUrl이_업로드_주소가_아니면_400이다(String url) throws Exception {
 		// when & then
 		create(body("thumbnailUrl", json(url))).andExpect(status().isBadRequest())
-			.andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+			.andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+			.andExpect(jsonPath("$.errors[0].reason").value("썸네일은 올린 이미지 주소여야 합니다"));
 	}
 
 	@Test
-	void thumbnailUrl은_500자까지_통과하고_앞뒤_공백은_제거한다() throws Exception {
+	void thumbnailUrl은_업로드_주소를_통과하고_앞뒤_공백은_제거하며_501자는_400이다() throws Exception {
 		// given
 		stubCreate();
-		String max = "https://a.com/" + "a".repeat(486);
+		String tooLong = UPLOADED_URL + "a".repeat(501 - UPLOADED_URL.length());
 
 		// when & then
-		create(body("thumbnailUrl", json(max))).andExpect(status().isCreated());
-		create(body("thumbnailUrl", json(max + "a"))).andExpect(status().isBadRequest());
-		create(body("thumbnailUrl", "\" http://a.com/a.png \"")).andExpect(status().isCreated());
-		assertThat(captureLast().thumbnailUrl()).isEqualTo("http://a.com/a.png");
+		create(body("thumbnailUrl", "\" " + UPLOADED_URL + " \"")).andExpect(status().isCreated());
+		assertThat(captureLast().thumbnailUrl()).isEqualTo(UPLOADED_URL);
+		create(body("thumbnailUrl", json(tooLong))).andExpect(status().isBadRequest());
 	}
 
 	@ParameterizedTest
@@ -446,7 +449,7 @@ class AdminPostControllerTest {
 	}
 
 	@Test
-	void 숫자로_바뀐_thumbnailUrl은_URL_규칙에_걸려_400이다() throws Exception {
+	void 숫자로_바뀐_thumbnailUrl은_주소_규칙에_걸려_400이다() throws Exception {
 		// when & then
 		create(body("thumbnailUrl", "1")).andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.errors[0].field").value("thumbnailUrl"));

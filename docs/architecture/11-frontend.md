@@ -44,7 +44,8 @@ frontend/src/
 │  │  ├ taxonomy.ts # 서버 컴포넌트용 카테고리·태그 목록 (getPublicCategories, getPublicTags)
 │  │  ├ auth.ts     # 브라우저용 login·logout·getMe (client.ts 사용)
 │  │  ├ admin-posts.ts # 브라우저용 관리자 글 API (getAdminPosts, getAdminPost, createPost, updatePost, deletePost, client.ts 사용)
-│  │  └ admin-categories.ts # 브라우저용 카테고리 API (getCategories, createCategory, updateCategory, deleteCategory, client.ts 사용)
+│  │  ├ admin-categories.ts # 브라우저용 카테고리 API (getCategories, createCategory, updateCategory, deleteCategory, client.ts 사용)
+│  │  └ admin-images.ts # 브라우저용 이미지 업로드 API (uploadImage, client.ts 사용)
 │  ├ cookie.ts      # 쿠키 문자열에서 값 읽기 (readCookie)
 │  ├ next-path.ts   # 로그인 후 이동 경로 해석 (parseNextParam)
 │  ├ single-flight.ts # 동시 호출을 한 번의 실행으로 합침 (singleFlight)
@@ -58,6 +59,7 @@ frontend/src/
 │  ├ sitemap.ts     # sitemap 항목 만들기 (buildSitemap)
 │  ├ rss.ts         # RSS XML 만들기 (buildRss, RSS_PATH, RSS_ALTERNATE_TYPES)
 │  ├ slug.ts        # slug 형식 검사 (isValidSlug, SLUG_PATTERN·MAX_SLUG_LENGTH, 6장 slug 규칙)
+│  ├ image.ts       # 업로드 이미지 주소·파일 검사와 본문 삽입 (isUploadedImageUrl, UPLOADED_IMAGE_URL_PATTERN, validateImageFile, MAX_IMAGE_BYTES, insertImageMarkdown)
 │  └ utils.ts
 ├ schemas/
 │  ├ auth.ts        # loginSchema - 서버 검증 규칙과 동일
@@ -252,8 +254,8 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 | 태그 | `input`, 아래 안내 "쉼표(,)로 구분해 10개까지 입력합니다. 문자·숫자·하이픈만 쓸 수 있고 영문은 소문자로 저장됩니다." | `tags.join(", ")`, `[]`이면 `""` |
 | 상태 | 라디오 "작성 중"(`DRAFT`)·"발행됨"(`PUBLISHED`), 새 글 기본값 `DRAFT` | `status` |
 | 요약 | `textarea` | `summary`, `null`이면 `""` |
-| 썸네일 URL | `input` | `thumbnailUrl`, `null`이면 `""` |
-| 본문 | "작성"·"미리보기" 전환 버튼과 `textarea` | `content` |
+| 썸네일 URL | `input`과 오른쪽 "이미지 올리기" 버튼 (아래 '이미지 올리기') | `thumbnailUrl`, `null`이면 `""` |
+| 본문 | "작성"·"미리보기" 전환 버튼, "이미지 넣기" 버튼(작성 중에만, 아래 '이미지 올리기')과 `textarea` | `content` |
 - 불러온 글의 `categoryId`가 카테고리 목록에 없으면(두 요청 사이에 카테고리가 삭제됨) 위 초기값 규칙으로 `""`이 되어 선택이 "카테고리 없음"으로 보이고, 그대로 저장하면 카테고리 없는 글이 된다. 목록에 없는 id를 그대로 두지 않는 이유: 맞는 `option`이 없는 `select`는 빈 칸으로 보이고, 저장하면 그 id가 전송되어 `404 CATEGORY_NOT_FOUND`가 된다. 카테고리 삭제가 글의 카테고리를 `NULL`로 만드므로(6장) 결과가 같아 따로 다루지 않는다.
 - **태그는 쉼표로 구분한 한 줄 `input`으로 받는다** (폼 값은 문자열 하나). 칩 입력(Enter로 추가, ×로 삭제)을 쓰지 않는 이유: 태그 배열 상태·삭제 버튼·키 처리가 더 필요하고, 한글 IME 조합 중 Enter가 두 번 처리되는 문제를 따로 막아야 한다. 관리자 1명이 글당 몇 개 입력하는 용도라 한 줄 입력으로 충분하다.
   - 자동완성은 두지 않는다. 공개 태그 목록(8-1 `GET /tags`)은 DRAFT에만 달린 태그를 빼므로 관리자용 후보 목록으로 맞지 않고, 관리자용 목록 API를 더할 만큼 태그가 많지 않다.
@@ -267,7 +269,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 | slug | 빈 값 거절, `MAX_SLUG_LENGTH`(200) 이하, `SLUG_PATTERN`에 맞음. 공백을 지우지 않는다 (서버도 지우지 않아 공백이 있으면 형식 위반이다) | "slug를 입력하세요", "slug는 200자 이하여야 합니다", "slug는 영문 소문자·숫자·하이픈만 쓸 수 있습니다" |
 | summary | 앞뒤 공백 제거 후 500자 이하, NUL 금지. 빈 값 허용 | "요약은 500자 이하여야 합니다", "요약에 NUL 문자를 쓸 수 없습니다" |
 | content | 공백만 있는 값 거절, 100,000자 이하, NUL 금지. 앞뒤 공백은 그대로 둔다 | "본문을 입력하세요", "본문은 100,000자 이하여야 합니다", "본문에 NUL 문자를 쓸 수 없습니다" |
-| thumbnailUrl | 앞뒤 공백 제거 후 빈 값 허용, 500자 이하, 값이 있으면 `/^https?:\/\/[^\s\p{Cc}]+$/u` | "썸네일 URL은 500자 이하여야 합니다", "썸네일 URL은 공백 없는 http(s) 주소여야 합니다" |
+| thumbnailUrl | 앞뒤 공백 제거 후 빈 값 허용, 500자 이하, 값이 있으면 `lib/image.ts`의 `UPLOADED_IMAGE_URL_PATTERN`(8-4 '`thumbnailUrl` 형식'과 같은 식) | "썸네일 URL은 500자 이하여야 합니다", "썸네일은 올린 이미지 주소여야 합니다" (길이와 형식을 함께 어기면 길이 문구) |
 | categoryId | 문자열(`""` 또는 목록의 id) | - |
 | tags | 문자열. `parseTags`로 나눈 목록을 `validateTags`로 검사해, 위반이 있으면 그 메시지 하나를 `tags` 필드 오류로 (`superRefine`) | 8-4 '태그 처리'의 `reason` 메시지 표와 같다 |
 | status | `DRAFT`·`PUBLISHED` | - |
@@ -288,6 +290,27 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 - 보안은 `MarkdownRenderer`와 같다: `rehype-raw`, `skipHtml` 변경, `urlTransform` 재정의를 하지 않는다 (10-4). 스타일도 같은 `<div className="prose dark:prose-invert max-w-none">`로 감싼다.
 - "미리보기"를 누르면 그 시점의 본문으로 렌더링하고, "작성"을 누르면 `textarea`로 돌아간다. 미리보기 중에는 `textarea`를 `hidden`으로 숨기고 지우지 않는다 (입력값과 검증 대상 유지). 입력마다 렌더링하는 나란히 보기는 하지 않는다 (100,000자 본문을 키 입력마다 다시 파싱한다). 본문이 공백뿐이면 "미리 볼 내용이 없습니다."
 - 현재 선택된 버튼은 `aria-pressed="true"`. 두 버튼은 `type="button"`이라 폼을 제출하지 않는다.
+
+**이미지 올리기** (8-4 `POST /admin/images`)
+- `lib/api/admin-images.ts`(새 파일): `uploadImage(file: File): Promise<ImageUploadResponse>`가 `FormData`에 `file`로 넣어 `apiFetch("/admin/images", { method: "POST", body })`를 부른다. `client.ts`의 `send`는 `body`가 `FormData`면 `JSON.stringify`와 `Content-Type`을 건너뛰고 그대로 보낸다 (경계가 든 `Content-Type`은 브라우저가 붙인다). CSRF 헤더·401 재발급은 다른 요청과 같다.
+- 버튼 두 개: 썸네일 칸의 "이미지 올리기", 본문의 "이미지 넣기". 둘 다 `type="button"`이고 각자 숨긴 `<input type="file" accept="image/jpeg,image/png,image/webp,image/gif">`의 `click()`을 부른다. 파일 선택 창을 그냥 닫으면 아무 일도 없다. 고른 뒤에는 `input` 값을 `""`로 비워 같은 파일을 다시 고를 수 있게 한다.
+  - "이미지 넣기"는 "작성" 상태에서만 보인다. 미리보기 중에는 `textarea`가 숨어 넣을 위치가 없다.
+- 요청 전 검사: `lib/image.ts`의 `validateImageFile({ type, size }): string | null`. `type`이 위 네 MIME이 아니면 "JPEG, PNG, WebP, GIF 이미지만 올릴 수 있습니다.", 아니고 `size > MAX_IMAGE_BYTES`(`5 * 1024 * 1024`, 5MB 정확히는 통과)이면 "이미지는 5MB 이하여야 합니다." (서버 `detail`과 같은 문구, 9장). 걸리면 요청하지 않는다. `accept`는 선택 창의 기본 필터일 뿐이라("모든 파일"로 바꿀 수 있다) 따로 검사한다. 내용 판정과 0바이트는 서버가 한다 (`type`은 확장자로 정해진 값이다).
+- 올리는 동안: 두 업로드 버튼과 "저장"을 막고, 누른 버튼 글자를 "올리는 중..."으로 바꾼다. 저장 요청 중에도 두 업로드 버튼을 막는다. 저장이 올리기를 기다리지 않게 해 주소가 빠진 채 저장되지 않게 하고, 한 번에 하나만 올린다.
+- 성공 (`201`)
+  - 썸네일: `setValue("thumbnailUrl", url, { shouldDirty: true, shouldValidate: true })`. 칸의 이전 값은 덮어쓴다.
+  - 본문: 성공한 시점의 `textarea` 선택 범위(`selectionStart`·`selectionEnd`)로 `insertImageMarkdown(본문, start, end, url)`(`lib/image.ts`)를 불러, 돌려받은 값을 `setValue("content", value, { shouldDirty: true })`한 뒤 `textarea`에 포커스하고 돌려받은 범위를 선택한다.
+    - `insertImageMarkdown(value, start, end, url): { value, selectionStart, selectionEnd }`: 선택 범위를 `![이미지 설명](url)`로 바꾸고(선택이 없으면 커서 자리에 넣는다), 선택 범위는 그 안의 `이미지 설명`이다. 바로 대체 텍스트를 입력하게 한다 (본문 이미지의 `alt`가 비지 않게). 줄바꿈은 넣지 않는다.
+- 결과 (문구는 그 버튼이 속한 칸 아래에 `role="alert"`로 보이고, 다음 올리기를 시작할 때 지운다. 썸네일 칸의 Zod·서버 필드 오류와는 따로 보인다)
+  | 결과 | 화면 |
+  |---|---|
+  | 요청 전 검사에 걸림 | 위 문구 (요청 없음) |
+  | `201` | 위 성공 처리, 문구 없음 |
+  | `400` `INVALID_IMAGE`, `413` `IMAGE_TOO_LARGE`, `503` `IMAGE_STORAGE_UNAVAILABLE` | `detail` (9장) |
+  | `401` | `client.ts`가 로그인 화면으로 이동시킨다 (저장의 `401`과 같다. 아래 이탈 경고가 뜬다) |
+  | 그 외 `ApiError`(`INVALID_INPUT` `400`, 403, Nginx `413`(`code` 없음), 429, 5xx, csrf 호출 실패)·네트워크 오류 | "이미지를 올리지 못했습니다. 잠시 후 다시 시도해 주세요." |
+- 썸네일 칸 아래에 이미지 미리 보기는 두지 않는다 (공개 화면에서 본다). 본문에 넣은 이미지는 "미리보기"(기본 `<img>`)로 본다.
+- 썸네일을 바꾸거나 본문에서 이미지를 지워도 올린 객체는 남는다 (8-4 '삭제하지 않는다').
 
 **저장**
 - 제출하면 Zod 검증 → (수정이고, 불러온 글이 `PUBLISHED`이고, slug를 바꿨으면) `window.confirm("slug를 바꾸면 기존 주소 /posts/{불러온 slug}는 더 이상 열리지 않습니다. 저장할까요?")`, 취소하면 요청하지 않는다 (8-4 `PUT` slug 변경, 리다이렉트 없음) → 새 글은 `createPost`, 수정은 `updatePost`.
@@ -315,9 +338,9 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 **화면 확인** ('관리자 글 목록'의 화면 확인과 같은 환경. 완료 조건의 확인 수단이다)
 1. 목록의 "새 글" → `/admin/posts/new`. 카테고리 선택에 "카테고리 없음"과 "{name} ({slug})" 항목, 상태 기본값 "작성 중". 값을 채워 저장 → `POST` `201` 뒤 `/admin/posts`, 목록 맨 위에 그 글
 2. `postSchema` 규칙 (요청 본문은 `Network`의 `POST` 페이로드로 본다)
-   - 필수·형식: 빈 폼 저장 → 제목·slug·본문 아래 필수 문구, `Network`에 `POST` 없음. 공백만 있는 제목·본문, `My Slug`·` my-slug`(앞 공백), 201자 slug, `ftp://a`·`https://a b` 썸네일 → 각 문구
-   - 길이 경계: 201자 제목, 501자 요약, 100,001자 본문, 501자 썸네일 URL → 각 길이 문구 (200·500·100,000·500자는 통과). 200자 slug, 앞뒤 공백을 붙인 200자 제목·500자 요약·500자 썸네일 URL도 통과하고, 요청 본문에는 공백을 지운 값이 간다
-   - 제어 문자·NUL: DevTools 콘솔에서 값을 넣고 저장 → 각 문구. 대상은 제목에 `a\tb`, 썸네일 URL에 `https://a\u0001b`, 요약·본문에 `\u0000` (`Tab` 키는 포커스를 옮겨 입력되지 않는다). 제목·썸네일 URL은 앞뒤 공백을 지우므로 제어 문자를 가운데에 넣고, 썸네일 URL은 `\s`에 들지 않는 제어 문자로 `\p{Cc}` 검사를 본다. 넣는 방법: `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, 값)`(`textarea`는 `HTMLTextAreaElement`) 뒤 `el.dispatchEvent(new Event("input", { bubbles: true }))`. React는 루트에서 버블 단계로 이벤트를 받으므로 `bubbles: true`가 없으면 폼 값이 바뀌지 않는다
+   - 필수·형식: 빈 폼 저장 → 제목·slug·본문 아래 필수 문구, `Network`에 `POST` 없음. 공백만 있는 제목·본문, `My Slug`·` my-slug`(앞 공백), 201자 slug, `ftp://a`·`https://a b`·`https://example.com/a.png`(올린 이미지 주소가 아님) 썸네일 → 각 문구. 12-10 '확인 방법' 2의 주소는 통과
+   - 길이 경계: 201자 제목, 501자 요약, 100,001자 본문, 501자 썸네일 URL → 각 길이 문구 (200·500·100,000자는 통과. 썸네일은 형식에 맞는 주소가 500자에 닿지 않아 통과 경계를 보지 않는다). 200자 slug, 앞뒤 공백을 붙인 200자 제목·500자 요약·12-10의 썸네일 주소도 통과하고, 요청 본문에는 공백을 지운 값이 간다
+   - 제어 문자·NUL: DevTools 콘솔에서 값을 넣고 저장 → 각 문구. 대상은 제목에 `a\tb`과 요약·본문에 `\u0000` (`Tab` 키는 포커스를 옮겨 입력되지 않는다). 제목은 앞뒤 공백을 지우므로 제어 문자를 가운데에 넣는다. 썸네일 URL은 올린 이미지 주소 형식 검사가 제어 문자도 막아 여기서 보지 않는다 (필수·형식 항목). 넣는 방법: `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, 값)`(`textarea`는 `HTMLTextAreaElement`) 뒤 `el.dispatchEvent(new Event("input", { bubbles: true }))`. React는 루트에서 버블 단계로 이벤트를 받으므로 `bubbles: true`가 없으면 폼 값이 바뀌지 않는다
    - 공백 처리: 앞뒤 공백이 있는 제목은 지운 값으로 저장된다. 앞뒤에 공백·줄바꿈이 있는 본문은 요청 본문에 그대로 간다. 공백만 있는 요약·썸네일 URL은 오류 없이 저장되고 요청 본문은 `""`. `POST` 응답에는 두 필드가 없으므로, 저장한 글의 수정 화면을 열어 `GET /admin/posts/{id}` 응답의 `summary`·`thumbnailUrl`이 `null`이고 두 칸이 비어 있는지 본다
 3. 이미 있는 slug로 저장 → slug 아래 "이미 사용 중인 slug입니다.", 입력 유지. 폼을 연 뒤 그 카테고리를 `DELETE /api/v1/admin/categories/{id}`로 지우고 그 카테고리로 저장 → 카테고리 아래 "카테고리를 찾을 수 없습니다."
 4. 목록의 제목 링크 → `/admin/posts/{id}/edit`에 값이 채워진다 (카테고리 없는 글은 "카테고리 없음", `null`인 요약·썸네일은 빈 칸). 수정 후 저장 → `PUT` `200` 뒤 목록의 수정일 반영. 카테고리를 "카테고리 없음"으로 저장 → 목록의 카테고리 "-". 카테고리 있는 글의 수정 화면에서 DevTools Local Overrides로 `GET /categories` 응답에서 그 카테고리를 빼고 새로고침 → "카테고리 없음"으로 보이고, 그대로 저장 → `PUT` 본문에 `categoryId` 없음, `200`
@@ -328,6 +351,13 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 9. 값을 바꾼 뒤 새로고침 → 브라우저 확인 창, 바꾸지 않았으면 확인 창 없음. 수정 화면에서 값을 바꾼 뒤 `access_token`·`refresh_token`을 지우고 저장 → 확인 창, 떠나기 → `/admin/login?next=%2Fadmin%2Fposts%2F{id}%2Fedit`
 10. `.env.local` 없이 `npm run build`와 `npx next typegen` 성공 ('관리자 인증' 8번과 같다)
 11. 태그: 새 글에 ` Spring, jwt, spring,, 한글-태그,` 입력 후 저장 → `POST` 본문 `tags`가 `["spring","jwt","한글-태그"]`, 수정 화면에 `jwt, spring, 한글-태그`(8-1 `tags` 순서인 이름 오름차순이라 입력 순서는 보존되지 않는다). 수정 화면에서 태그를 지우고 저장 → `PUT` 본문 `tags: []`, 다시 열면 빈 칸. 태그 11개, 51자 태그, `a_b` → 태그 아래 각 문구, `Network`에 요청 없음. 태그만 바꾸면 이탈 경고가 뜬다(`isDirty`). Local Overrides로 `PUT` 응답을 `400` `INVALID_INPUT`, `errors: [{"field":"tags[0]","reason":"태그는 50자 이하여야 합니다"}]`로 바꾸고 저장 → 태그 아래 그 문구
+12. 이미지 올리기 (백엔드 `local` 프로필이라 실제 업로드는 `503`이다. 성공은 Local Overrides로, 실제 업로드는 12-10 '확인 방법'의 머지 뒤 운영 확인으로 본다)
+   - "이미지 올리기"로 PNG 선택 → `POST /api/v1/admin/images`(`multipart/form-data`, 파트 `file`, `X-XSRF-TOKEN` 있음) `503` → 썸네일 칸 아래 "이 환경에서는 이미지를 올릴 수 없습니다." 본문 "이미지 넣기"도 같은 문구가 본문 아래에 보인다. "미리보기" 상태에서는 "이미지 넣기"가 없다
+   - 선택 창을 "모든 파일"로 바꿔 `.svg` 선택 → 요청 없이 형식 문구. 5MB를 넘는 PNG(`head -c 5242881 /dev/zero > big.png`처럼 만든 파일) → 요청 없이 크기 문구. 정확히 5MB(`5242880`바이트) 파일은 요청이 나간다 (`503`). 같은 파일을 연달아 고르면 매번 요청이 나간다
+   - DevTools 네트워크 제한(Slow 4G)으로 올리는 동안 누른 버튼이 "올리는 중..."이고 다른 업로드 버튼과 "저장"이 막혀 있다
+   - Local Overrides로 `POST /admin/images` 응답을 `201` `{"url":"<12-10 '확인 방법' 2의 주소>"}`로 바꾼다: "이미지 올리기" → 썸네일 칸에 그 주소, 이탈 경고가 뜬다(`isDirty`). 본문 가운데 글자를 선택하고 "이미지 넣기" → 선택이 `![이미지 설명](주소)`로 바뀌고 `이미지 설명`이 선택된 채 포커스, "미리보기"에 그 이미지가 보인다
+   - 서버 경계(콘솔에서 직접 요청, 폼을 거치지 않는다): 관리자 화면 콘솔에서 `const t = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1]; const send = (body, headers = {}) => fetch("/api/v1/admin/images", { method: "POST", headers: { "X-XSRF-TOKEN": decodeURIComponent(t), ...headers }, body }).then(async r => [r.status, await r.text()]);`를 정의하고, `FormData`에 `file`로 넣어 보낸다. 5,242,881바이트 → `413` `IMAGE_TOO_LARGE`, 5,242,880바이트 PNG 시그니처 파일 → `503`(형식 통과), 0바이트·`<svg>` 글자 파일 → `400` `INVALID_IMAGE`, `file` 대신 `other` 파트 → `400` `INVALID_INPUT`, `send("{}", { "Content-Type": "application/json" })` → `415`, `send("x", { "Content-Type": "multipart/form-data" })`(`boundary` 없음) → `400` `INVALID_INPUT`. PNG 시그니처 파일은 `new Blob([new Uint8Array([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A]), new Uint8Array(5242872)])`로 만든다
+   - 응답을 `400` `INVALID_IMAGE`(9장 `detail`)로 바꾸면 그 `detail`, `500`으로 바꾸거나 DevTools로 요청을 막으면 "이미지를 올리지 못했습니다. 잠시 후 다시 시도해 주세요."
 
 ### 관리자 카테고리 (`/admin/categories`)
 **구성**
@@ -413,7 +443,15 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
   - `searchParams`를 `Suspense` 안에서 읽으므로 응답은 이미 스트리밍 중이라 상태 코드는 `200`으로 남고 Next가 `noindex`를 넣는다. 실제 `404` 상태가 필요하면 `proxy.ts`에서 미리 걸러야 하는데, 화면과 색인 결과가 같아 하지 않는다.
 - 구성: `page.tsx`는 `Suspense`(fallback은 짧은 로딩 문구)만 두고, 그 안의 비동기 컴포넌트가 `searchParams`를 읽어 `getPosts(page - 1)`(`lib/api/posts.ts`, `'use cache'` + `cacheLife({ revalidate: 60 })`)와 태그 목록용 `getPublicTags()`(아래 '태그 목록 노출')를 함께(`Promise.all`) 호출한다. 캐시는 인자(`page`)별로 나뉜다. `getPosts`의 필터 인자는 '카테고리·태그 페이지'.
 - `PostCard` 표시 항목: 제목(`/posts/{slug}` 링크), 요약(있을 때), 카테고리 이름(있을 때, `categoryHref(slug, 1)` 링크), 발행일(`formatDate`), 태그(`tags`가 `[]`가 아닐 때, 카테고리·발행일 줄 아래에 응답 순서대로 `TagBadge`, 개수 없음). `TagBadge`와 주소 함수는 '카테고리·태그 페이지'.
-  - 썸네일은 M1에서 표시하지 않는다 (업로드는 M6이고, 외부 URL은 `next/image` 허용 도메인 설정이 필요하다).
+  - 썸네일 (M6): `thumbnailUrl`이 `isUploadedImageUrl`(`lib/image.ts`, 값이 있고 `UPLOADED_IMAGE_URL_PATTERN`에 맞음)을 통과하면 카드 오른쪽에 `next/image`로 보인다 (`width={160}` `height={90}`, `className="object-cover"`로 16:9에 맞춰 자른다, `sizes="160px"`). 통과하지 않는 값(`null`, 8-4 규칙 전에 저장된 외부 주소)은 썸네일 없이 그린다. `alt=""`: 바로 옆 제목 링크가 같은 글을 가리키는 장식 이미지라 스크린 리더가 두 번 읽지 않게 한다.
+  - `PostCard`를 쓰는 카테고리·태그·검색 페이지에도 같게 보인다.
+  - 최적화기가 원본을 받지 못하면(콘솔에서 지운 객체, OCI 장애) 그 `img`만 깨진 채로 보이고 페이지는 그대로다. 재시도·대체 이미지는 두지 않는다 (객체를 지우지 않으므로 드물다, 8-4). 글 상세 썸네일도 같다.
+  - `next.config.ts`: `images.remotePatterns: [{ protocol: "https", hostname: "objectstorage.*.oraclecloud.com", pathname: "/n/*/b/blog-images/o/**", search: "" }]`. 리전·네임스페이스를 와일드카드로 두어 저장소에 넣지 않고, 버킷 경로로 좁혀 다른 버킷·외부 주소를 최적화기가 받지 않게 한다 (생략한 항목은 `**`가 되므로 모두 적는다). 최적화기는 frontend 컨테이너에서 버킷 주소로 원본을 받고 결과를 `.next/cache/images`에 둔다 (배포로 컨테이너가 바뀌면 다시 만든다).
+  - `next/image`를 쓰는 이유: 원본(최대 5MB)을 그대로 보내지 않고 화면 크기에 맞춘 WebP로 줄여 보낸다. 본문 이미지는 'Markdown 렌더링'대로 기본 `<img>`다.
+  - 화면 확인 (백엔드 `local` 프로필 + 시드 데이터로 `next dev`. 시드 글 하나의 썸네일을 관리자 수정 화면에서 12-10 '확인 방법' 2의 주소로 저장한다)
+    1. `/`에서 그 글의 카드에 썸네일이 보이고 `img`의 `src`가 `/_next/image?url=...`, `alt`가 빈 값. 썸네일 없는 글의 카드에는 `img`가 없다. 같은 글이 카테고리·태그 페이지에서도 썸네일과 함께 보인다. 그 글의 상세에는 태그 줄 아래·본문 위에 썸네일이 있고 `img`에 `fetchpriority="high"`·`loading="eager"`가 있다
+    2. DB에서 다른 글의 `thumbnail_url`을 `https://example.com/a.png`로 바꾸면(`psql`, 8-4 규칙 전 값 재현) 그 카드와 상세가 썸네일 없이 오류 없이 보인다
+    3. `/_next/image?url=https%3A%2F%2Fexample.com%2Fa.png&w=256&q=75`가 `400`이다 (허용 밖 주소)
 - 페이지 이동(`Pagination`): "이전"·"다음" 링크와 현재 위치(`2 / 3`)만 둔다. 링크 주소는 `pageHref(page)` prop으로 받는다 (이 페이지는 위의 `/`·`/?page=N` 규칙, 관리자 목록은 '관리자 글 목록'). "이전"은 `page > 1`, "다음"은 `hasNext`일 때 보이고, 전체가 한 페이지 이내면 영역을 숨긴다. 페이지 번호 목록은 글이 많아지면 검토한다.
 - 글이 하나도 없으면(첫 페이지 `content`가 빔) "아직 작성된 글이 없습니다." 문구를 보여 준다.
 - **태그 목록 노출**: 글 목록 위에 `<nav aria-label="태그">`로 `getPublicTags()` 전체를 응답 순서(글 많은 순, 8-1)대로 `TagBadge`(개수 포함)로 보인다. 모든 페이지에 같게 보이고, 태그가 없으면 `nav`를 그리지 않는다. `page`가 잘못되어 `notFound()`이면 그리지 않는다. 태그 목록 조회가 실패하면 글 목록과 같이 오류 화면이다 ('에러 처리').
@@ -433,7 +471,8 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 - 표시 항목: 제목(`h1`), 카테고리 이름(있을 때, 카테고리 페이지 링크)·발행일과 그 아래 태그(`TagBadge`)를 `PostCard`와 같은 형식으로, 본문(`MarkdownRenderer`).
   - 조회수: 발행일 뒤에 ` · 조회 1,234`(`viewCount.toLocaleString("ko-KR")`, `0`이어도 보인다). `PostMeta`에 선택 prop `viewCount`를 두고 상세만 넘긴다 (목록 응답에는 조회수가 없다, 8-2).
   - 표시 값은 `getPost` 캐시('렌더링 전략') 값이라 이번 방문과 최근 방문이 빠질 수 있다. 공개 지표라 받아들인다.
-  - 요약·썸네일·수정일은 표시하지 않는다. 요약은 목록과 `description`·OG 설명용이고('Metadata'), 썸네일은 목록 페이지와 같은 이유다.
+  - 요약·수정일은 표시하지 않는다. 요약은 목록과 `description`·OG 설명용이다('Metadata').
+  - 썸네일 (M6): 목록 카드와 같은 조건(`isUploadedImageUrl`)일 때 태그 줄 아래, 본문 위에 너비 전체로 보인다. `next/image` `fill`, 부모 `relative aspect-[1200/630]`, `className="object-cover"`, `sizes="(max-width: 768px) 100vw, 768px"`(`PublicShell`의 `max-w-3xl`), `alt=""`(목록과 같은 이유), `loading="eager"` + `fetchPriority="high"`(상단 큰 이미지라 LCP 후보다. Next 16 문서가 `preload`(`<head>`에 `<link rel="preload">`만 넣는다) 대신 권장하는 방식이고, `fetchPriority`만 주면 기본값 `loading="lazy"`가 남는다). 비율은 `og:image` 권장 크기(1200×630)에 맞추고, 다른 비율의 이미지는 잘린다 (README의 이미지 업로드 안내에 권장 크기를 적는다).
   - 태그를 목록과 같은 형식으로 둔다: 글에서 같은 태그의 다른 글로 가는 길이 상세에도 있어야 하고, 형식이 같아야 `PostCard`와 컴포넌트를 나눠 쓴다.
   - 글별 `<title>`·OG 태그는 'Metadata'.
 - 댓글(Giscus): `<article>` 안의 `MarkdownRenderer` 뒤에 `<section aria-label="댓글" className="mt-12">`을 두고 그 안에 `components/post/Comments.tsx`(클라이언트 컴포넌트)를 둔다. 글을 찾았을 때만 그리므로 not-found 화면에는 없다.
@@ -562,7 +601,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 - **글 상세** `generateMetadata`
   - `metadataBase: siteUrl()`, `title: post.title`, `description: post.summary ?? SITE_DESCRIPTION`(500자 이하, 8-4. 자르지 않는다), `alternates: { canonical: \`/posts/${slug}\`, types: RSS_ALTERNATE_TYPES }` (`types`는 'RSS 피드·푸터')
   - `openGraph: { ...SITE_OPEN_GRAPH, type: "article", title: post.title, description: 위와 같은 값, url: 같은 경로, publishedTime: post.publishedAt }`. `slug`는 `isValidSlug`를 통과한 값이라 그대로 경로에 넣는다.
-  - `og:image`·`twitter:*`는 두지 않는다. 썸네일은 M6이고, X는 `twitter:*`가 없으면 OG 태그를 쓴다. 수정일(`article:modified_time`)·태그(`article:tag`)도 두지 않는다 (화면에 없는 값, '글 상세 페이지').
+  - `og:image`: 썸네일이 `isUploadedImageUrl`을 통과하면 `openGraph.images: [{ url: post.thumbnailUrl }]`(이미 절대 주소라 `metadataBase`와 상관없다), 아니면 `images`를 두지 않는다. `twitter:*`는 두지 않는다: X는 `twitter:*`가 없으면 OG 태그를 쓴다. 수정일(`article:modified_time`)·태그(`article:tag`)도 두지 않는다 (화면에 없는 값, '글 상세 페이지').
   - 본문 컴포넌트도 `params`를 읽어 요청 시점에 렌더링되므로 metadata는 Next가 본문과 함께 스트리밍한다 (Cache Components의 `generateMetadata` 규칙). 공유 미리보기 봇(`facebookexternalhit`·`Twitterbot` 등, Next `htmlLimitedBots` 기본값)에는 Next가 `<head>`에 넣어 보낸다.
 
 **화면 확인** (백엔드 `local` 프로필 + 시드 데이터로 `.env.local`에 `SITE_URL=http://localhost:3000`을 두고 `next dev`를 띄워 `curl`로 본다. 완료 조건의 확인 수단이다. 요약 없는 글은 관리자 수정 화면에서 시드 글 하나의 요약을 지워 만든다)
@@ -573,6 +612,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 5. `.env.local`에서 `SITE_URL`을 지우고 `next dev`를 다시 띄우면 글 상세가 오류 화면이고 `/`는 열린다. `.env.local` 없이 `npm run build`·`npx next typegen` 성공 ('카테고리·태그 페이지' 5번과 같다)
 6. 운영 compose: `SITE_URL= POSTGRES_PASSWORD=x docker compose -f infra/docker-compose.prod.yml config`가 `SITE_URL is required`로 실패한다 (셸 값이 `infra/.env`보다 우선한다)
 7. 배포(머지 뒤, 12-6): Secrets에 `SITE_URL`을 머지 전에 등록하고, 머지 후 deploy가 성공한 뒤 `curl -s https://blog.도메인/posts/{slug}`의 canonical이 `https://blog.도메인/posts/{slug}`다
+8. 썸네일(M6): '글 목록 페이지' 썸네일 화면 확인 1의 글 `curl -s -A Twitterbot /posts/{slug}`의 `<head>`에 `og:image`가 그 주소이고, 썸네일 없는 글과 2의 외부 주소 글에는 `og:image`가 없다
 
 ### sitemap·robots (`/sitemap.xml`, `/robots.txt`)
 - **사이트 주소**: 'Metadata'의 `siteUrl()`(`SITE_URL`, 운영 연결 포함)을 쓴다. 주소는 `new URL(경로, siteUrl()).href`로 만든다.
@@ -678,7 +718,8 @@ Umami 추적 스크립트를 공개 페이지에만 넣는다. 서버 배치·�
 - `MarkdownRenderer`는 async 서버 컴포넌트라 단위 테스트하지 않는다. 렌더링 결과는 글 상세 페이지에서 시드 글로 확인한다.
 
 ### 프론트엔드 테스트
-- Vitest로 `lib/`의 로직이 있는 순수 함수만 단위 테스트한다 (`date.ts`, `errors.ts`의 파싱 함수, `pagination.ts`, `post-status.ts`, `post-id.ts`, `slug.ts`, `cookie.ts`, `next-path.ts`, `single-flight.ts`, `search.ts`, `tags.ts`, `taxonomy.ts`, `sitemap.ts`, `rss.ts`).
+- Vitest로 `lib/`의 로직이 있는 순수 함수만 단위 테스트한다 (`date.ts`, `errors.ts`의 파싱 함수, `pagination.ts`, `post-status.ts`, `post-id.ts`, `slug.ts`, `cookie.ts`, `next-path.ts`, `single-flight.ts`, `search.ts`, `tags.ts`, `taxonomy.ts`, `sitemap.ts`, `rss.ts`, `image.ts`).
+  - `image.ts`: `isUploadedImageUrl`(12-10 형식의 주소 통과, `null`·`""`·`http://`·다른 버킷·다른 호스트·UUID가 아닌 이름·대문자 확장자·`svg`·뒤에 `?a=1`이 붙은 주소 거절), `validateImageFile`(네 MIME 통과, `image/svg+xml`·`""` 거절, 5,242,880바이트 통과·5,242,881바이트 거절, 형식과 크기를 함께 어기면 형식 문구), `insertImageMarkdown`(빈 본문, 커서만 있는 가운데, 선택 범위 교체, 끝에 넣기, 돌려받은 선택 범위가 `이미지 설명`을 가리킴)
   - `tags.ts`: `parseTags`(쉼표·앞뒤 공백·빈 조각·대소문자·중복과 순서, `İ`처럼 소문자로 바꾸면 길어지는 문자), `validateTags`(10·11개, 50·51자는 소문자로 바꾼 뒤 기준, 한글·숫자·`node-js` 통과, `-a`·`a-`·`a--b`·`a_b`·`a b` 거절, 여러 규칙을 어기면 개수 초과가 먼저이고 그다음은 항목 순서대로 항목마다 길이 → 패턴인 첫 메시지: 11개 중 첫 항목이 51자면 개수 메시지, `["a_b", "x"×51]`이면 "태그는 문자·숫자·하이픈만 쓸 수 있습니다", `["x"×51 + "_", "a_b"]`이면 "태그는 50자 이하여야 합니다")
   - `sitemap.ts`: `buildSitemap`(위 표의 주소 순서, `SITE_URL` 끝 `/` 유무와 무관한 절대 주소, 글 `lastModified`는 `updatedAt`, `postCount` 0 카테고리 제외, 한글 태그 인코딩, 글·카테고리·태그가 모두 비면 `/` 하나)
   - `rss.ts`: `buildRss`(채널 값과 `atom:link`, 항목 요소와 순서, 21개면 앞 20개, `summary`·`category`가 `null`이면 요소 없음, `pubDate` 형식, `SITE_URL` 끝 `/` 유무와 무관한 절대 주소, `&<>"'`가 든 제목·요약·카테고리 이스케이프(`&lt;`가 `&amp;lt;`로 두 번 바뀌지 않음), 요약의 `\u0001`·`\uFFFF`와 제목·카테고리의 `\uFFFF` 제거, 줄바꿈·탭 유지, 글이 없으면 `<item>` 없음)

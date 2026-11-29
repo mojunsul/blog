@@ -223,6 +223,7 @@ Set-Cookie: refresh_token=...; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth
 | POST | `/api/v1/admin/categories` | 카테고리 생성 |
 | PUT | `/api/v1/admin/categories/{id}` | 카테고리 수정 |
 | DELETE | `/api/v1/admin/categories/{id}` | 카테고리 삭제 (글의 카테고리는 NULL) |
+| POST | `/api/v1/admin/images` | 이미지 업로드 (M6, Object Storage) |
 
 - 상태 변경 요청(POST/PUT/DELETE)은 모두 `X-XSRF-TOKEN` 헤더가 필요하다.
 - 인증 없음: `401`, 권한 없음·CSRF 불일치: `403`
@@ -258,7 +259,7 @@ Location: /api/v1/admin/posts/12
 | slug | 필수(`@NotBlank`), 6장 slug 규칙(`@Pattern`), 최대 200자(`@Size(max = 200)`) | `400` |
 | summary | 선택, 앞뒤 공백을 제거한 값 기준 최대 500자, 빈 값·공백만 있는 값은 `null`로 저장, NUL(`\u0000`) 금지 | `400` |
 | content | 필수(`@NotBlank`), 최대 100,000자(`@Size(max = 100000)`), NUL 금지. 앞뒤 공백은 그대로 둔다 | `400` |
-| thumbnailUrl | 선택, 앞뒤 공백을 제거한 값 기준 최대 500자, 빈 값·공백만 있는 값은 `null`로 저장, 값이 있으면 `http://` 또는 `https://`로 시작하는 URL이고 공백·제어 문자가 없어야 한다(`@Pattern(regexp = "^https?://[^\\s\\p{Cc}]+$")`) | `400` |
+| thumbnailUrl | 선택, 앞뒤 공백을 제거한 값 기준 최대 500자, 빈 값·공백만 있는 값은 `null`로 저장, 값이 있으면 이미지 업로드(아래 `POST /api/v1/admin/images`)가 돌려준 주소 형식이어야 한다(`@Pattern(regexp = ImageUrls.UPLOADED_IMAGE_URL_PATTERN)`, 아래 '`thumbnailUrl` 형식') | `400` |
 | categoryId | 선택. `null`이거나 없으면 카테고리 없는 글 | 없는 id: `404` |
 | status | 필수, `DRAFT` 또는 `PUBLISHED` | `400` |
 | tags | 선택(없음·`null`은 `[]`, 태그 없는 글). 정규화·중복 제거 후 최대 10개(`@Size(max = 10)`). 각 항목은 필수(`@NotBlank`: `null`·빈 값·공백만 있는 값 거절), 최대 50자(`@Size(max = 50)`), 6장 태그 패턴(`@Pattern`). 항목 제약은 `List<@NotBlank @Size @Pattern String>`처럼 타입 인자에 단다 | `400` |
@@ -266,7 +267,10 @@ Location: /api/v1/admin/posts/12
 - **앞뒤 공백 제거와 빈 값 처리는 `PostRequest` 생성자에서 한다.** `title`·`summary`·`thumbnailUrl`을 `String.strip()`하고, `summary`·`thumbnailUrl`은 제거한 뒤 빈 값이면 `null`로 바꾼다 (검증·저장·응답이 모두 같은 값을 쓰게 하고, 폼이 빈 입력을 `""`로 보내도 DB에 빈 문자열이 남지 않게 한다). `strip()`의 공백 기준과 NBSP 처리는 카테고리 `name`과 같다 (8-4 카테고리).
 - **NUL을 막는 이유**: PostgreSQL이 NUL이 든 문자열을 거절해 `DataIntegrityViolationException`이 되고, 이 예외는 slug 중복 판정과 겹친다(아래). 텍스트 필드(`title`·`summary`·`content`·`thumbnailUrl`)는 검증에서 NUL을 막는다. `title`·`thumbnailUrl`은 줄바꿈·탭 같은 제어 문자도 막고, `summary`·`content`는 줄바꿈·탭을 허용한다 (여러 줄 입력이 가능하다). `slug`는 패턴이 이미 막는다.
 - **`content` 최대 100,000자**: 개인 블로그 글 길이에 충분하고, 어떤 입력이든 요청 본문이 Nginx `client_max_body_size`(`2m`, 12-4) 안에 들게 하는 값이다. 한글은 UTF-8로 3바이트라 content만 최대 약 300KB이고, 줄바꿈·따옴표는 JSON에서 2바이트, 그 밖의 제어 문자는 6바이트(`\u00XX`)로 늘어도 최대 약 600KB다. 다른 필드를 더해도 1MB를 넘지 않는다. 그래서 앱이 먼저 `400`으로 거절하고 Nginx의 `413`은 직접 요청이 아니면 나오지 않는다. 길이는 Java 문자(UTF-16) 수로 센다 (컬럼 길이는 코드 포인트 수라 검증을 통과한 값이 컬럼을 넘지 않는다). 최대 길이의 `content`가 검증을 통과하는 것을 Controller 테스트로 확인한다.
-- **`thumbnailUrl` 형식**: 이미지 업로드는 M6이라 외부 이미지 URL을 그대로 받는다. 스킴을 `http(s)`로 제한해 `javascript:`·`data:` 같은 값을 서버에서 거절한다. 호스트 존재 여부나 이미지 여부는 확인하지 않는다 (서버가 외부로 요청을 보내지 않는다).
+- **`thumbnailUrl` 형식**: 업로드한 이미지의 공개 주소만 받는다. 패턴은 `^https://objectstorage\.[a-z0-9-]+\.oraclecloud\.com/n/[a-z0-9]+/b/blog-images/o/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|gif)$`(리전·네임스페이스 자리는 문자 종류만 본다)이고, `global/common/ImageUrls`의 상수 `UPLOADED_IMAGE_URL_PATTERN`으로 두어 업로드가 만드는 주소(아래 '공개 주소')와 같은 곳에서 관리한다.
+  - 외부 URL을 받지 않는 이유: 썸네일은 `next/image`로 표시하고(11장 '글 목록 페이지'), `next/image`는 허용한 원격 주소(`images.remotePatterns`)만 최적화한다. 허용 밖 주소가 저장되면 그 글의 썸네일이 깨진다. 같은 패턴을 프론트의 표시 조건과 Zod에도 쓴다 (11장).
+  - 어기면 `errors[].reason` "썸네일은 올린 이미지 주소여야 합니다" (11장 Zod와 같은 문구). 스킴이 `https`로 고정되어 `javascript:`·`data:` 같은 값은 그대로 거절된다. 객체가 실제로 있는지는 확인하지 않는다 (서버가 외부로 요청을 보내지 않는다).
+  - 이 규칙 이전에 저장된 외부 URL은 마이그레이션으로 지우지 않는다. 그 글을 수정해 저장하면 `400`이 나므로 칸을 비우거나 이미지를 올려 바꾼다. 공개 화면은 패턴에 맞지 않는 값을 썸네일 없음으로 본다 (11장).
 - **`categoryId`**: 값이 있으면 `CategoryRepository.findById`로 조회하고 없으면(`0`·음수 포함) `404` `CATEGORY_NOT_FOUND`다 (경로 `id`와 같은 방침: 값 범위는 검사하지 않고 없는 id로 본다).
 - **태그 처리** (`tags`)
   - **정규화와 중복 제거는 `PostRequest` 생성자에서 한다.** `null` 목록은 `List.of()`로 바꾸고, `null`이 아닌 항목은 `Tag.normalize`(5장)를 거친 뒤 `distinct()`로 중복을 지운다 (처음 나온 순서 유지, `null` 항목은 하나만 남아 `@NotBlank`에 걸린다). 검증이 저장될 값을 보게 하려는 것이다 (`title`의 `strip()`과 같은 이유): 개수는 중복을 지운 뒤 세어 `["Spring", "spring"]`은 1개이고, 길이·패턴은 소문자로 바꾼 값으로 검사해 `toLowerCase`로 모양이 바뀌는 문자(`İ` → `i̇`)도 저장 전에 거절된다. 길이는 Java 문자(UTF-16) 수로 센다 (`content`와 같은 이유로 컬럼을 넘지 않는다).
@@ -451,3 +455,57 @@ Location: /api/v1/admin/categories/1
   - `findById` 후 `delete`로 하지 않는 이유: 조회와 삭제 사이에 다른 요청이 먼저 지우면 삭제가 0행이라 Hibernate가 예외를 던지고 `500`이 된다. 지운 행 수로 판정하면 이 경우도 `404`다.
 - **관리자 행위 로그** (5장): 성공한 뒤에만 서비스가 `INFO`로 남긴다. 생성·수정은 `id`와 `slug`, 삭제는 `id`만 넣는다. `name`은 사용자 입력이라 줄바꿈으로 로그 줄을 위조할 수 있어 넣지 않는다(5장 로그인 실패 로그와 같은 이유). slug는 패턴 검증을 통과한 값이다. 실패(`404`·`409`)는 `GlobalExceptionHandler`의 `WARN`이 기록이다.
 - 공개 목록(`GET /api/v1/categories`)은 변경 즉시 바뀐 DB 값을 돌려준다. 공개 페이지 반영 지연과 관리자 화면의 안내는 11장 '렌더링 전략'·'관리자 카테고리'.
+
+#### POST `/api/v1/admin/images`
+관리자가 글 썸네일·본문에 쓸 이미지를 올린다 (M6). 브라우저 → Nginx → backend → OCI Object Storage 버킷 `blog-images`(12-10) 순으로 서버를 거친다.
+
+요청: `multipart/form-data`, 파트 `file` 하나 (`@RequestPart("file") MultipartFile file`, `consumes = MULTIPART_FORM_DATA_VALUE`). 다른 파트는 무시한다.
+
+`201 Created`
+```
+Location: https://objectstorage.<리전>.oraclecloud.com/n/<네임스페이스>/b/blog-images/o/3f2b8c1e-4d5a-4b6c-8e7f-0a1b2c3d4e5f.png
+```
+```json
+{ "url": "https://objectstorage.<리전>.oraclecloud.com/n/<네임스페이스>/b/blog-images/o/3f2b8c1e-4d5a-4b6c-8e7f-0a1b2c3d4e5f.png" }
+```
+- 응답 DTO는 `ImageUploadResponse(url)`. `Location`(7장 `201`)도 같은 주소다.
+- 서버 경유로 올리는 이유: 형식·크기를 서버가 받은 바이트로 다시 검사한다 (CLAUDE.md 서버 재검증). Pre-Authenticated Request로 브라우저가 버킷에 바로 올리면 서버가 내용을 보지 못해 올린 뒤 따로 확인하는 단계가 필요하고, 버킷에 CORS 설정이 생긴다. 최대 5MB라 작은 서버를 거쳐도 부담이 작다.
+
+**검사와 결과** (위에서부터 차례로 보고, 처음 걸린 결과를 돌려준다)
+| 순서 | 조건 | 결과 |
+|---|---|---|
+| 1 | 인증 없음 / 권한 없음·CSRF 불일치 | `401` / `403` (8-4 공통) |
+| 2 | `Content-Type`이 `multipart/form-data`가 아님 (JSON 등) | `415` (`code` 없음, 다른 API의 `415`와 같다) |
+| 3 | multipart 본문을 읽는 중 실패: 파일 파트가 5MB(5,242,880바이트)를 넘음 / 그 밖에 읽지 못함 (`boundary` 없음, 잘린 본문) | `413` `IMAGE_TOO_LARGE` / `400` `INVALID_INPUT` (`errors` `[]`) |
+| 4 | `file` 파트가 없음 (이름이 다른 파트만 있음 포함) | `400` `INVALID_INPUT` (`errors` `[]`) |
+| 5 | 0바이트, 또는 앞부분 바이트가 아래 네 형식 중 어느 것과도 맞지 않음 (SVG·HTML·PDF, 확장자만 바꾼 파일 등) | `400` `INVALID_IMAGE` |
+| 6 | 저장소를 쓸 수 없는 프로필 (`local`·`test`) | `503` `IMAGE_STORAGE_UNAVAILABLE` |
+| 7 | Object Storage 호출 실패 (인증·네트워크·OCI 오류) | `500` `INTERNAL_ERROR` (`GlobalExceptionHandler`가 `ERROR` 로그) |
+- 같은 이름의 `file` 파트가 여러 개면 첫 파트를 쓴다 (Spring `MultipartRequest.getFile` 기본 동작). Controller 테스트로 고정한다.
+- 5MB 정확히는 통과한다. 크기 제한은 `application.yaml`의 `spring.servlet.multipart.max-file-size: 5MB`, `max-request-size: 6MB`다 (경계·파트 헤더 몫의 여유). 넘으면 Spring이 컨트롤러 전에 `MaxUploadSizeExceededException`을 던지고, `GlobalExceptionHandler`가 `handleMaxUploadSizeExceededException`을 재정의해 `IMAGE_TOO_LARGE`로 바꾼다 (재정의하지 않으면 `code` 없는 `413`이다). 요청 전체가 6MB를 넘으면 Nginx가 먼저 `413` HTML을 돌려준다 (12-4). 프론트가 5MB를 먼저 막아(11장) 둘 다 직접 요청에서만 나온다.
+- 3의 읽기 실패는 Spring이 `MultipartException`으로 던진다. 처리하지 않으면 `Exception` 처리기의 `500`이 되므로 `GlobalExceptionHandler`에 `@ExceptionHandler(MultipartException.class)`를 두어 `INVALID_INPUT`으로 돌려준다. 하위 클래스인 `MaxUploadSizeExceededException`은 더 가까운 위 재정의가 받는다. 두 경우 모두 Controller 테스트로 확인한다 (`MockMvc`는 크기 제한을 적용하지 않으므로 서비스 mock이 예외를 던지게 해 처리기 연결을 보고, 실제 크기 제한·읽기 실패는 11장 '관리자 글 작성·수정' 화면 확인 12의 콘솔 요청으로 본다).
+- 4의 `400`은 Spring의 `MissingServletRequestPartException`을 `GlobalExceptionHandler.createResponseEntity`가 `INVALID_INPUT`으로 채운 것이다 (지금 동작 그대로, 따로 처리하지 않는다).
+
+**형식 판정** (`domain/image/entity/ImageType` enum, `static Optional<ImageType> detect(byte[] bytes)`)
+| 형식 | 앞부분 바이트 | 확장자 | 저장 `Content-Type` |
+|---|---|---|---|
+| `JPEG` | `FF D8 FF` | `jpg` | `image/jpeg` |
+| `PNG` | `89 50 4E 47 0D 0A 1A 0A` | `png` | `image/png` |
+| `GIF` | `GIF87a` 또는 `GIF89a` | `gif` | `image/gif` |
+| `WEBP` | 0~3바이트 `RIFF`, 8~11바이트 `WEBP` | `webp` | `image/webp` |
+- 요청 파트의 `Content-Type`과 파일 이름은 보지 않는다 (브라우저·사용자가 정하는 값이라 믿지 않는다). 확장자와 저장 `Content-Type`은 판정한 형식으로 정한다.
+- 앞부분만 보고 이미지 전체를 디코딩하지 않는다. 앞부분만 맞춘 파일(이미지 헤더 + HTML)도 `image/*`로 저장되지만, 객체는 블로그와 다른 출처(`objectstorage.*.oraclecloud.com`)에서 나가 블로그 쿠키·페이지에 닿지 않는다. 디코딩하려면 JDK `ImageIO`가 WebP를 읽지 못해 라이브러리를 더해야 한다.
+- SVG를 받지 않는 이유: 스크립트를 담을 수 있는 문서 형식이다.
+- 위치 정보(EXIF)를 지우지 않는다 (다시 인코딩하지 않는다). 휴대폰 사진은 올리기 전에 관리자가 위치 정보를 지운다 (README의 이미지 업로드 안내에 적는다).
+
+**저장** (`domain/image/service/ImageService`, `ImageStorage` 인터페이스)
+- 객체 이름은 `{UUID}.{확장자}`(`UUID.randomUUID()`, 소문자 하이픈 형식)다. 이름을 다시 쓰지 않으므로 덮어쓸 일이 없고, 원래 파일 이름(한글·공백)이 주소에 들어가지 않는다.
+- `ImageService.upload(MultipartFile)`: 비었거나(`isEmpty()`) `ImageType.detect(file.getBytes())`가 비면 `BusinessException(INVALID_IMAGE)`, 아니면 이름을 만들어 `ImageStorage.upload(name, type, bytes)`가 돌려준 공개 주소를 응답한다. 5MB 이하라 바이트 배열로 한 번에 읽는다. `getBytes()`의 `IOException`은 `500`이다.
+- `ImageStorage` 구현 (프로필로 하나만 빈이 된다)
+  - `OciImageStorage`(`@Profile("prod")`): OCI Java SDK `ObjectStorageClient`로 `putObject`(버킷 `blog-images`, `contentType`은 판정한 값, `cacheControl: public, max-age=31536000, immutable`: 같은 이름의 내용이 바뀌지 않는다). 인증은 인스턴스 주체(`InstancePrincipalsAuthenticationDetailsProvider`, 12-5와 같은 방식이라 키가 없다)이고 리전은 인증 제공자의 리전, 네임스페이스는 `getNamespace`로 얻는다.
+    - **클라이언트는 첫 업로드 때 만든다** (만든 뒤에는 재사용, `synchronized`). 기동 때 만들면 인스턴스 메타데이터(`169.254.169.254`)가 없는 곳에서 prod 프로필로 띄울 때(12-4 '확인 방법'의 로컬 운영 compose, 12-7 이미지 확인) backend가 뜨지 않고, 서버에서도 메타데이터 응답이 늦으면 배포가 롤백된다. 만들기에 실패하면 그 요청은 7행 `500`이고 다음 요청이 다시 만든다.
+    - 재시도·타임아웃은 SDK 기본값을 쓴다. 실패하면 7행이고, 관리자가 다시 올린다.
+  - `UnavailableImageStorage`(`@Profile("!prod")`): 항상 `BusinessException(IMAGE_STORAGE_UNAVAILABLE)`. 로컬·테스트에는 OCI 인증이 없고, 로컬 파일 저장 구현을 따로 두면 제공 경로와 `next/image` 설정이 하나 더 생긴다. 로컬은 업로드가 `503`이고 표시는 12-10 '확인 방법'에서 올린 객체 주소로 본다.
+- **공개 주소**: `ImageUrls.publicUrl(region, namespace, name)` = `https://objectstorage.{리전 ID}.oraclecloud.com/n/{네임스페이스}/b/blog-images/o/{이름}`. 버킷이 공개(12-10)라 이 주소로 누구나 읽는다. 네임스페이스가 공개 주소에 드러나는 것은 받아들인다 (객체 읽기 말고 쓸 권한이 없다). 단위 테스트로 결과가 `UPLOADED_IMAGE_URL_PATTERN`에 맞는지 확인한다 (형식이 바뀌면 썸네일 검증과 어긋나므로).
+- **삭제하지 않는다**: 글을 지우거나 썸네일·본문에서 이미지를 빼도 객체는 남는다. 이미지-글 연결을 DB에 두지 않아 어떤 객체가 쓰이지 않는지 알 수 없고, 서버 권한은 생성뿐이다(12-10, 12-5 백업 버킷과 같은 방침). 개인 블로그라 쌓여도 Always Free 용량(20GB, 백업과 합산) 안이다. 정리가 필요하면 콘솔에서 지운다 (지운 객체를 쓰는 글은 이미지가 깨진다).
+- **관리자 행위 로그** (5장): 성공한 뒤에만 `ImageService`가 `INFO`로 객체 이름과 바이트 수를 남긴다. 원래 파일 이름은 사용자 입력이라 넣지 않는다 (8-4 글 로그와 같은 이유).

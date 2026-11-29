@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import io.github.mojunsul.blog.global.exception.ProblemDetailFactory.FieldError;
@@ -38,6 +40,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	ProblemDetail handleUnexpected(Exception e, HttpServletRequest request) {
 		log.error("Unhandled exception on {}", request.getRequestURI(), e);
 		return ProblemDetailFactory.of(ErrorCode.INTERNAL_ERROR, request.getRequestURI(), List.of());
+	}
+
+	// 재정의하지 않으면 code 없는 413이 된다
+	@Override
+	protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException e,
+		HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+		return handleExceptionInternal(e, ProblemDetailFactory.of(ErrorCode.IMAGE_TOO_LARGE, null, List.of()), headers,
+			ErrorCode.IMAGE_TOO_LARGE.status(), request);
+	}
+
+	// 처리하지 않으면 500이 된다
+	@ExceptionHandler(MultipartException.class)
+	ProblemDetail handleMultipart(MultipartException e, HttpServletRequest request) {
+		return ProblemDetailFactory.of(ErrorCode.INVALID_INPUT, request.getRequestURI(), List.of());
 	}
 
 	@Override

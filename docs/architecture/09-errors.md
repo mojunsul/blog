@@ -24,6 +24,7 @@ Spring의 `ProblemDetail`을 사용하고, 확장 필드로 `code`, `errors`를 
 | code | status | 설명 |
 |---|---|---|
 | `INVALID_INPUT` | 400 | 입력값 검증 실패 |
+| `INVALID_IMAGE` | 400 | 이미지가 아니거나 지원하지 않는 형식 (8-4 이미지 업로드). `detail` "JPEG, PNG, WebP, GIF 이미지만 올릴 수 있습니다." |
 | `INVALID_CREDENTIALS` | 401 | 로그인 실패 |
 | `UNAUTHORIZED` | 401 | 인증 필요, Access 토큰 만료 |
 | `INVALID_REFRESH_TOKEN` | 401 | Refresh 토큰 무효 |
@@ -32,7 +33,9 @@ Spring의 `ProblemDetail`을 사용하고, 확장 필드로 `code`, `errors`를 
 | `POST_NOT_FOUND` | 404 | 글 없음 |
 | `CATEGORY_NOT_FOUND` | 404 | 카테고리 없음 |
 | `DUPLICATE_SLUG` | 409 | slug 중복 (글·카테고리) |
+| `IMAGE_TOO_LARGE` | 413 | 이미지 5MB 초과 (8-4 이미지 업로드). `detail` "이미지는 5MB 이하여야 합니다." |
 | `INTERNAL_ERROR` | 500 | 서버 오류 |
+| `IMAGE_STORAGE_UNAVAILABLE` | 503 | 이미지 저장소를 쓸 수 없는 환경 (`prod` 밖, 8-4 이미지 업로드). `detail` "이 환경에서는 이미지를 올릴 수 없습니다." |
 
 > Spring Security 필터 단계에서 발생하는 401/403도 같은 형식으로 응답하도록 `AuthenticationEntryPoint`, `AccessDeniedHandler`를 구현한다 (10-5).
 

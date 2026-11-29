@@ -2,6 +2,7 @@
 
 - **Base path**: `/api/v1`
 - **형식**: JSON (`Content-Type: application/json`), 에러는 `application/problem+json`
+  - 요청 본문이 파일인 이미지 업로드(8-4 `POST /api/v1/admin/images`)만 요청이 `multipart/form-data`이고, 응답은 JSON이다.
 - **응답 래퍼 없음**: 성공 응답은 `{ data: ... }` 같은 공통 래퍼 없이 본문을 그대로 반환하고, 성공·실패는 HTTP 상태 코드로 구분한다 (에러가 표준 ProblemDetail이라 래퍼를 쓰면 형식이 비대칭이 되고, 클라이언트가 같은 출처의 프론트 하나뿐이라 응답 규약을 통일할 이유가 없다).
 - **필드 이름**: camelCase
 - **시간**: ISO-8601 UTC (`"2026-10-11T01:00:00Z"`)

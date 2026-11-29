@@ -16,6 +16,12 @@ const nextConfig: NextConfig = {
     }
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
   },
+  images: {
+    // 리전·네임스페이스는 저장소에 넣지 않으려 와일드카드로 두고, 버킷 경로로 좁혀 다른 주소를 최적화하지 않는다
+    remotePatterns: [
+      { protocol: "https", hostname: "objectstorage.*.oraclecloud.com", pathname: "/n/*/b/blog-images/o/**", search: "" },
+    ],
+  },
   turbopack: {
     rules: {
       "*.css": {
