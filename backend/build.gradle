@@ -20,6 +20,7 @@ repositories {
 
 def querydslVersion = '7.7'
 def jjwtVersion = '0.13.0'
+def ociVersion = '3.103.0'
 
 dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
@@ -36,6 +37,9 @@ dependencies {
 	implementation "io.jsonwebtoken:jjwt-api:${jjwtVersion}"
 	runtimeOnly "io.jsonwebtoken:jjwt-impl:${jjwtVersion}"
 	runtimeOnly "io.jsonwebtoken:jjwt-jackson:${jjwtVersion}"
+
+	implementation "com.oracle.oci.sdk:oci-java-sdk-objectstorage:${ociVersion}"
+	runtimeOnly "com.oracle.oci.sdk:oci-java-sdk-common-httpclient-jersey3:${ociVersion}"
 
 	compileOnly 'org.projectlombok:lombok'
 	annotationProcessor 'org.projectlombok:lombok'

@@ -3,6 +3,10 @@ spring:
     name: blog
   profiles:
     default: local   # 운영은 SPRING_PROFILES_ACTIVE=prod
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB   # 경계·파트 헤더 몫의 여유
   jpa:
     open-in-view: false
     hibernate:
