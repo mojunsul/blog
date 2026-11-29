@@ -256,3 +256,4 @@
   - ErrorCode `INVALID_IMAGE`·`IMAGE_TOO_LARGE`·`IMAGE_STORAGE_UNAVAILABLE` (9장), 5장 `domain/image` 패키지, 1장 OCI Java SDK
   - 프론트(11장): 관리자 폼의 "이미지 올리기"(썸네일)·"이미지 넣기"(본문, `![이미지 설명](url)` 삽입)와 결과 표, `client.ts`의 `FormData` 전송, 썸네일을 `PostCard`·글 상세 상단에 `next/image`로 표시하고 `og:image`에 넣음, `images.remotePatterns`, `lib/image.ts` 단위 테스트
   - 12-10 이미지 저장소: 공개 버킷 `blog-images`(목록 비공개), 12-5 동적 그룹에 생성 권한만 더함, 환경변수·Secret 추가 없음, 확인 방법. Nginx는 업로드 location만 `client_max_body_size 6m` (12-4). 같은 도메인 `/images` 프록시는 Nginx·`next/image` 설정이 늘어 택하지 않음
+  - 설계 검증 반영: 7장 형식에 이미지 업로드만 `multipart/form-data` 예외, 5장 관리자 행위 로그에 이미지 업로드, 11장 상세 썸네일은 `preload` 대신 `loading="eager"` + `fetchPriority="high"`·썸네일 제어 문자 확인 제거·`lib/` 트리에 `image.ts`·`api/admin-images.ts`, 12-4 '확인 방법'에 업로드 location 본문 크기 확인

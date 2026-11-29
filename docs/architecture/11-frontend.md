@@ -44,7 +44,8 @@ frontend/src/
 │  │  ├ taxonomy.ts # 서버 컴포넌트용 카테고리·태그 목록 (getPublicCategories, getPublicTags)
 │  │  ├ auth.ts     # 브라우저용 login·logout·getMe (client.ts 사용)
 │  │  ├ admin-posts.ts # 브라우저용 관리자 글 API (getAdminPosts, getAdminPost, createPost, updatePost, deletePost, client.ts 사용)
-│  │  └ admin-categories.ts # 브라우저용 카테고리 API (getCategories, createCategory, updateCategory, deleteCategory, client.ts 사용)
+│  │  ├ admin-categories.ts # 브라우저용 카테고리 API (getCategories, createCategory, updateCategory, deleteCategory, client.ts 사용)
+│  │  └ admin-images.ts # 브라우저용 이미지 업로드 API (uploadImage, client.ts 사용)
 │  ├ cookie.ts      # 쿠키 문자열에서 값 읽기 (readCookie)
 │  ├ next-path.ts   # 로그인 후 이동 경로 해석 (parseNextParam)
 │  ├ single-flight.ts # 동시 호출을 한 번의 실행으로 합침 (singleFlight)
@@ -58,6 +59,7 @@ frontend/src/
 │  ├ sitemap.ts     # sitemap 항목 만들기 (buildSitemap)
 │  ├ rss.ts         # RSS XML 만들기 (buildRss, RSS_PATH, RSS_ALTERNATE_TYPES)
 │  ├ slug.ts        # slug 형식 검사 (isValidSlug, SLUG_PATTERN·MAX_SLUG_LENGTH, 6장 slug 규칙)
+│  ├ image.ts       # 업로드 이미지 주소·파일 검사와 본문 삽입 (isUploadedImageUrl, UPLOADED_IMAGE_URL_PATTERN, validateImageFile, MAX_IMAGE_BYTES, insertImageMarkdown)
 │  └ utils.ts
 ├ schemas/
 │  ├ auth.ts        # loginSchema - 서버 검증 규칙과 동일
@@ -338,7 +340,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 2. `postSchema` 규칙 (요청 본문은 `Network`의 `POST` 페이로드로 본다)
    - 필수·형식: 빈 폼 저장 → 제목·slug·본문 아래 필수 문구, `Network`에 `POST` 없음. 공백만 있는 제목·본문, `My Slug`·` my-slug`(앞 공백), 201자 slug, `ftp://a`·`https://a b`·`https://example.com/a.png`(올린 이미지 주소가 아님) 썸네일 → 각 문구. 12-10 '확인 방법' 2의 주소는 통과
    - 길이 경계: 201자 제목, 501자 요약, 100,001자 본문, 501자 썸네일 URL → 각 길이 문구 (200·500·100,000자는 통과. 썸네일은 형식에 맞는 주소가 500자에 닿지 않아 통과 경계를 보지 않는다). 200자 slug, 앞뒤 공백을 붙인 200자 제목·500자 요약·12-10의 썸네일 주소도 통과하고, 요청 본문에는 공백을 지운 값이 간다
-   - 제어 문자·NUL: DevTools 콘솔에서 값을 넣고 저장 → 각 문구. 대상은 제목에 `a\tb`, 썸네일 URL에 `https://a\u0001b`, 요약·본문에 `\u0000` (`Tab` 키는 포커스를 옮겨 입력되지 않는다). 제목·썸네일 URL은 앞뒤 공백을 지우므로 제어 문자를 가운데에 넣고, 썸네일 URL은 `\s`에 들지 않는 제어 문자로 `\p{Cc}` 검사를 본다. 넣는 방법: `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, 값)`(`textarea`는 `HTMLTextAreaElement`) 뒤 `el.dispatchEvent(new Event("input", { bubbles: true }))`. React는 루트에서 버블 단계로 이벤트를 받으므로 `bubbles: true`가 없으면 폼 값이 바뀌지 않는다
+   - 제어 문자·NUL: DevTools 콘솔에서 값을 넣고 저장 → 각 문구. 대상은 제목에 `a\tb`과 요약·본문에 `\u0000` (`Tab` 키는 포커스를 옮겨 입력되지 않는다). 제목은 앞뒤 공백을 지우므로 제어 문자를 가운데에 넣는다. 썸네일 URL은 올린 이미지 주소 형식 검사가 제어 문자도 막아 여기서 보지 않는다 (필수·형식 항목). 넣는 방법: `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, 값)`(`textarea`는 `HTMLTextAreaElement`) 뒤 `el.dispatchEvent(new Event("input", { bubbles: true }))`. React는 루트에서 버블 단계로 이벤트를 받으므로 `bubbles: true`가 없으면 폼 값이 바뀌지 않는다
    - 공백 처리: 앞뒤 공백이 있는 제목은 지운 값으로 저장된다. 앞뒤에 공백·줄바꿈이 있는 본문은 요청 본문에 그대로 간다. 공백만 있는 요약·썸네일 URL은 오류 없이 저장되고 요청 본문은 `""`. `POST` 응답에는 두 필드가 없으므로, 저장한 글의 수정 화면을 열어 `GET /admin/posts/{id}` 응답의 `summary`·`thumbnailUrl`이 `null`이고 두 칸이 비어 있는지 본다
 3. 이미 있는 slug로 저장 → slug 아래 "이미 사용 중인 slug입니다.", 입력 유지. 폼을 연 뒤 그 카테고리를 `DELETE /api/v1/admin/categories/{id}`로 지우고 그 카테고리로 저장 → 카테고리 아래 "카테고리를 찾을 수 없습니다."
 4. 목록의 제목 링크 → `/admin/posts/{id}/edit`에 값이 채워진다 (카테고리 없는 글은 "카테고리 없음", `null`인 요약·썸네일은 빈 칸). 수정 후 저장 → `PUT` `200` 뒤 목록의 수정일 반영. 카테고리를 "카테고리 없음"으로 저장 → 목록의 카테고리 "-". 카테고리 있는 글의 수정 화면에서 DevTools Local Overrides로 `GET /categories` 응답에서 그 카테고리를 빼고 새로고침 → "카테고리 없음"으로 보이고, 그대로 저장 → `PUT` 본문에 `categoryId` 없음, `200`
@@ -447,7 +449,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
   - `next.config.ts`: `images.remotePatterns: [{ protocol: "https", hostname: "objectstorage.*.oraclecloud.com", pathname: "/n/*/b/blog-images/o/**", search: "" }]`. 리전·네임스페이스를 와일드카드로 두어 저장소에 넣지 않고, 버킷 경로로 좁혀 다른 버킷·외부 주소를 최적화기가 받지 않게 한다 (생략한 항목은 `**`가 되므로 모두 적는다). 최적화기는 frontend 컨테이너에서 버킷 주소로 원본을 받고 결과를 `.next/cache/images`에 둔다 (배포로 컨테이너가 바뀌면 다시 만든다).
   - `next/image`를 쓰는 이유: 원본(최대 5MB)을 그대로 보내지 않고 화면 크기에 맞춘 WebP로 줄여 보낸다. 본문 이미지는 'Markdown 렌더링'대로 기본 `<img>`다.
   - 화면 확인 (백엔드 `local` 프로필 + 시드 데이터로 `next dev`. 시드 글 하나의 썸네일을 관리자 수정 화면에서 12-10 '확인 방법' 2의 주소로 저장한다)
-    1. `/`에서 그 글의 카드에 썸네일이 보이고 `img`의 `src`가 `/_next/image?url=...`, `alt`가 빈 값. 썸네일 없는 글의 카드에는 `img`가 없다. 같은 글이 카테고리·태그 페이지에서도 썸네일과 함께 보인다. 그 글의 상세에는 태그 줄 아래·본문 위에 썸네일이 있고 `img`에 `fetchpriority="high"`가 있다 (`preload`)
+    1. `/`에서 그 글의 카드에 썸네일이 보이고 `img`의 `src`가 `/_next/image?url=...`, `alt`가 빈 값. 썸네일 없는 글의 카드에는 `img`가 없다. 같은 글이 카테고리·태그 페이지에서도 썸네일과 함께 보인다. 그 글의 상세에는 태그 줄 아래·본문 위에 썸네일이 있고 `img`에 `fetchpriority="high"`·`loading="eager"`가 있다
     2. DB에서 다른 글의 `thumbnail_url`을 `https://example.com/a.png`로 바꾸면(`psql`, 8-4 규칙 전 값 재현) 그 카드와 상세가 썸네일 없이 오류 없이 보인다
     3. `/_next/image?url=https%3A%2F%2Fexample.com%2Fa.png&w=256&q=75`가 `400`이다 (허용 밖 주소)
 - 페이지 이동(`Pagination`): "이전"·"다음" 링크와 현재 위치(`2 / 3`)만 둔다. 링크 주소는 `pageHref(page)` prop으로 받는다 (이 페이지는 위의 `/`·`/?page=N` 규칙, 관리자 목록은 '관리자 글 목록'). "이전"은 `page > 1`, "다음"은 `hasNext`일 때 보이고, 전체가 한 페이지 이내면 영역을 숨긴다. 페이지 번호 목록은 글이 많아지면 검토한다.
@@ -470,7 +472,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
   - 조회수: 발행일 뒤에 ` · 조회 1,234`(`viewCount.toLocaleString("ko-KR")`, `0`이어도 보인다). `PostMeta`에 선택 prop `viewCount`를 두고 상세만 넘긴다 (목록 응답에는 조회수가 없다, 8-2).
   - 표시 값은 `getPost` 캐시('렌더링 전략') 값이라 이번 방문과 최근 방문이 빠질 수 있다. 공개 지표라 받아들인다.
   - 요약·수정일은 표시하지 않는다. 요약은 목록과 `description`·OG 설명용이다('Metadata').
-  - 썸네일 (M6): 목록 카드와 같은 조건(`isUploadedImageUrl`)일 때 태그 줄 아래, 본문 위에 너비 전체로 보인다. `next/image` `fill`, 부모 `relative aspect-[1200/630]`, `className="object-cover"`, `sizes="(max-width: 768px) 100vw, 768px"`(`PublicShell`의 `max-w-3xl`), `alt=""`(목록과 같은 이유), `preload`(상단 큰 이미지라 LCP 후보다. Next 16에서 `priority` 대신 쓴다). 비율은 `og:image` 권장 크기(1200×630)에 맞추고, 다른 비율의 이미지는 잘린다 (README의 이미지 업로드 안내에 권장 크기를 적는다).
+  - 썸네일 (M6): 목록 카드와 같은 조건(`isUploadedImageUrl`)일 때 태그 줄 아래, 본문 위에 너비 전체로 보인다. `next/image` `fill`, 부모 `relative aspect-[1200/630]`, `className="object-cover"`, `sizes="(max-width: 768px) 100vw, 768px"`(`PublicShell`의 `max-w-3xl`), `alt=""`(목록과 같은 이유), `loading="eager"` + `fetchPriority="high"`(상단 큰 이미지라 LCP 후보다. Next 16 문서가 `preload`(`<head>`에 `<link rel="preload">`만 넣는다) 대신 권장하는 방식이고, `fetchPriority`만 주면 기본값 `loading="lazy"`가 남는다). 비율은 `og:image` 권장 크기(1200×630)에 맞추고, 다른 비율의 이미지는 잘린다 (README의 이미지 업로드 안내에 권장 크기를 적는다).
   - 태그를 목록과 같은 형식으로 둔다: 글에서 같은 태그의 다른 글로 가는 길이 상세에도 있어야 하고, 형식이 같아야 `PostCard`와 컴포넌트를 나눠 쓴다.
   - 글별 `<title>`·OG 태그는 'Metadata'.
 - 댓글(Giscus): `<article>` 안의 `MarkdownRenderer` 뒤에 `<section aria-label="댓글" className="mt-12">`을 두고 그 안에 `components/post/Comments.tsx`(클라이언트 컴포넌트)를 둔다. 글을 찾았을 때만 그리므로 not-found 화면에는 없다.
