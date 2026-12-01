@@ -1,4 +1,7 @@
 spring:
+  data:
+    redis:
+      timeout: 2s   # Lettuce 기본 60초는 요청을 너무 오래 붙잡는다
   application:
     name: blog
   profiles:

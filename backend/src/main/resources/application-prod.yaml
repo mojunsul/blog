@@ -1,4 +1,8 @@
 spring:
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      password: ${REDIS_PASSWORD}
   datasource:
     url: ${DB_URL}
     username: ${POSTGRES_USER}

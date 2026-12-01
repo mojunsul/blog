@@ -6,7 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -14,15 +14,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 
-import io.github.mojunsul.blog.domain.auth.entity.RefreshToken;
 import io.github.mojunsul.blog.domain.auth.repository.AdminRepository;
-import io.github.mojunsul.blog.domain.auth.repository.RefreshTokenRepository;
 import io.github.mojunsul.blog.fixture.AdminFixture;
 import io.github.mojunsul.blog.support.IntegrationTestSupport;
 import jakarta.servlet.http.Cookie;
@@ -40,7 +39,7 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 	AdminRepository adminRepository;
 
 	@Autowired
-	RefreshTokenRepository refreshTokenRepository;
+	StringRedisTemplate redisTemplate;
 
 	@Autowired
 	PasswordEncoder passwordEncoder;
@@ -52,7 +51,7 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 
 	@AfterEach
 	void tearDown() {
-		refreshTokenRepository.deleteAll();
+		redisTemplate.delete(redisTemplate.keys("refresh_token:*"));
 		adminRepository.deleteAll();
 	}
 
@@ -97,15 +96,21 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 			.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 	}
 
+	private Set<String> refreshKeys() {
+		return redisTemplate.keys("refresh_token:*");
+	}
+
 	@Test
-	void 로그인하면_DB에는_Refresh_토큰의_해시만_저장된다() throws Exception {
+	void 로그인하면_Redis에는_Refresh_토큰의_해시_키와_관리자_키만_생기고_원문은_없다() throws Exception {
 		// when
 		String refreshToken = login().getResponse().getCookie("refresh_token").getValue();
 
 		// then
-		List<RefreshToken> saved = refreshTokenRepository.findAll();
-		assertThat(saved).hasSize(1);
-		assertThat(saved.get(0).getTokenHash()).hasSize(64).isNotEqualTo(refreshToken);
+		Long adminId = adminRepository.findByUsername("admin").orElseThrow().getId();
+		assertThat(refreshKeys()).hasSize(2)
+			.contains("refresh_token:admin:" + adminId)
+			.anyMatch(key -> key.matches("refresh_token:[0-9a-f]{64}"))
+			.noneMatch(key -> key.contains(refreshToken));
 	}
 
 	private ResultActions postWithCsrf(String path, Cookie... cookies) throws Exception {
@@ -115,7 +120,7 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 	}
 
 	@Test
-	void 재발급하면_새_토큰을_받고_옛_행은_사용_처리된다() throws Exception {
+	void 재발급하면_새_토큰을_받고_옛_토큰은_다시_쓸_수_없다() throws Exception {
 		// given
 		String oldToken = login().getResponse().getCookie("refresh_token").getValue();
 
@@ -128,12 +133,12 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 		String newToken = result.getResponse().getCookie("refresh_token").getValue();
 		assertThat(newToken).isNotEqualTo(oldToken);
 		assertThat(result.getResponse().getCookie("access_token").getValue()).isNotBlank();
-		assertThat(refreshTokenRepository.findAll()).hasSize(2);
+		assertThat(refreshKeys()).hasSize(3);
 		postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", newToken)).andExpect(status().isNoContent());
 	}
 
 	@Test
-	void 옛_토큰을_다시_쓰면_401이고_전체_삭제가_롤백되지_않는다() throws Exception {
+	void 옛_토큰을_다시_쓰면_401이고_그_관리자의_키가_모두_지워진다() throws Exception {
 		// given
 		String oldToken = login().getResponse().getCookie("refresh_token").getValue();
 		postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", oldToken)).andExpect(status().isNoContent());
@@ -142,7 +147,7 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 		postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", oldToken))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
-		assertThat(refreshTokenRepository.findAll()).isEmpty();
+		assertThat(refreshKeys()).isEmpty();
 	}
 
 	@Test
@@ -155,7 +160,7 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 			.andExpect(status().isNoContent());
 
 		// then
-		assertThat(refreshTokenRepository.findAll()).isEmpty();
+		assertThat(refreshKeys()).noneMatch(key -> key.matches("refresh_token:[0-9a-f]{64}"));
 		postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", refreshToken))
 			.andExpect(status().isUnauthorized());
 	}
@@ -167,7 +172,7 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 	}
 
 	@Test
-	void 쓸_수_없는_access_token이_남아_있어도_로그아웃하면_204이고_행을_지우고_쿠키를_만료시킨다() throws Exception {
+	void 쓸_수_없는_access_token이_남아_있어도_로그아웃하면_204이고_키를_지우고_쿠키를_만료시킨다() throws Exception {
 		// given
 		String refreshToken = login().getResponse().getCookie("refresh_token").getValue();
 
@@ -176,7 +181,7 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 			new Cookie("refresh_token", refreshToken)).andExpect(status().isNoContent()).andReturn();
 
 		// then
-		assertThat(refreshTokenRepository.findAll()).isEmpty();
+		assertThat(refreshKeys()).noneMatch(key -> key.matches("refresh_token:[0-9a-f]{64}"));
 		assertThat(result.getResponse().getCookie("access_token").getMaxAge()).isZero();
 		assertThat(result.getResponse().getCookie("refresh_token").getMaxAge()).isZero();
 	}

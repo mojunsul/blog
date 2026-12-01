@@ -20,7 +20,6 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import io.github.mojunsul.blog.domain.auth.repository.AdminRepository;
-import io.github.mojunsul.blog.domain.auth.repository.RefreshTokenRepository;
 import io.github.mojunsul.blog.domain.category.entity.Category;
 import io.github.mojunsul.blog.domain.category.repository.CategoryRepository;
 import io.github.mojunsul.blog.domain.post.repository.PostRepository;
@@ -43,9 +42,6 @@ class AdminPostIntegrationTest extends IntegrationTestSupport {
 	AdminRepository adminRepository;
 
 	@Autowired
-	RefreshTokenRepository refreshTokenRepository;
-
-	@Autowired
 	PostRepository postRepository;
 
 	@Autowired
@@ -63,7 +59,6 @@ class AdminPostIntegrationTest extends IntegrationTestSupport {
 	void tearDown() {
 		postRepository.deleteAll();
 		categoryRepository.deleteAll();
-		refreshTokenRepository.deleteAll();
 		adminRepository.deleteAll();
 	}
 
