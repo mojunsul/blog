@@ -5,8 +5,8 @@ blog/
 ├ backend/                 # Spring Boot (Dockerfile, .dockerignore)
 ├ frontend/                # Next.js (Dockerfile, .dockerignore)
 ├ infra/
-│  ├ docker-compose.yml          # 로컬용 (postgres만)
-│  ├ docker-compose.prod.yml     # 서버용 (nginx, certbot, frontend, backend, postgres, backup)
+│  ├ docker-compose.yml          # 로컬용 (postgres, redis)
+│  ├ docker-compose.prod.yml     # 서버용 (nginx, certbot, frontend, backend, postgres, redis, backup)
 │  ├ .env.example                # 필요한 환경변수 목록 (값은 비움)
 │  ├ deploy.sh                   # 서버에서 배포·헬스체크·롤백 (deploy.yml이 SSH로 실행)
 │  ├ nginx/

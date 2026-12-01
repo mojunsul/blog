@@ -257,3 +257,10 @@
   - 프론트(11장): 관리자 폼의 "이미지 올리기"(썸네일)·"이미지 넣기"(본문, `![이미지 설명](url)` 삽입)와 결과 표, `client.ts`의 `FormData` 전송, 썸네일을 `PostCard`·글 상세 상단에 `next/image`로 표시하고 `og:image`에 넣음, `images.remotePatterns`, `lib/image.ts` 단위 테스트
   - 12-10 이미지 저장소: 공개 버킷 `blog-images`(목록 비공개), 12-5 동적 그룹에 생성 권한만 더함, 환경변수·Secret 추가 없음, 확인 방법. Nginx는 업로드 location만 `client_max_body_size 6m` (12-4). 같은 도메인 `/images` 프록시는 Nginx·`next/image` 설정이 늘어 택하지 않음
   - 설계 검증 반영: 7장 형식에 이미지 업로드만 `multipart/form-data` 예외, 5장 관리자 행위 로그에 이미지 업로드, 11장 상세 썸네일은 `preload` 대신 `loading="eager"` + `fetchPriority="high"`·썸네일 제어 문자 확인 제거·`lib/` 트리에 `image.ts`·`api/admin-images.ts`, 12-4 '확인 방법'에 업로드 location 본문 크기 확인
+- **v2.49**
+  - Redis 8 도입(M6, #158): Refresh 토큰 저장소를 DB에서 Redis로 옮김. 키 `refresh_token:{해시}`(Hash, `adminId`·`used`, TTL 14일)와 관리자별 Set, `markUsed`는 Lua 스크립트로 원자적 판정(`MARKED`·`REUSED`·`NOT_FOUND`), 만료는 TTL이 맡아 `RefreshTokenCleaner`·`SchedulingConfig` 제거, `refresh_token` 테이블은 `V3__drop_refresh_token.sql`로 삭제 (10-6, 6장, 5장)
+  - 재발급은 `@Transactional`(`noRollbackFor`) 없이 동작, 지운 뒤 다시 만든 관리자의 토큰은 `adminId`가 달라 거절, 재사용 감지 `WARN`은 username 대신 `adminId` (10-6, 5장 로깅·관리자 계정 생성, 8-3)
+  - Redis 연결 실패·지연(`timeout: 2s`)은 인증 API만 `500` `INTERNAL_ERROR`, Actuator Redis 헬스 포함 (10-6, 8-3)
+  - 백엔드 캐시는 두지 않음: 공개 조회는 프론트 캐시가 맡는다 (1장)
+  - 인프라: 운영 compose `redis` 서비스(비밀번호 `REDIS_PASSWORD`, AOF + `redis-data` 볼륨, 백업 제외), backend `REDIS_HOST`·`REDIS_PASSWORD`, Secret 추가와 필수 Secret 여덟 개, 로컬 compose에 비밀번호 없는 Redis (12-1, 12-2, 12-6, 12-7, 3장, 4장)
+  - 테스트: Testcontainers `redis:8`을 `TestContainers`에 추가, `RedisRepositoryTestSupport`(`@DataRedisTest`) (10-6, 5장)

@@ -1,31 +1,36 @@
 ## 12. 인프라와 배포
 
 ### 12-1. 로컬 개발
-- `infra/docker-compose.yml`로 PostgreSQL만 실행
+- `infra/docker-compose.yml`로 PostgreSQL과 Redis만 실행 (Redis는 `redis:8`, `127.0.0.1:6379`, 비밀번호 없음, 영속화 없음. 지워져도 다시 로그인하면 된다)
 - 시드 데이터는 `local` 프로필로 처음 기동할 때 들어간다. 다시 넣으려면 `docker compose down -v`로 DB 볼륨을 지운 뒤 재기동한다.
 - Spring Boot(IDE, `local` 프로필), Next.js(`npm run dev`)는 직접 실행
 
 ### 12-2. 서버 (OCI)
-- `docker-compose.prod.yml`: nginx, certbot, frontend, backend, postgres, backup, umami, umami-db (certbot은 12-3, backup은 12-5. 둘 다 `profiles`로 상주하지 않는다. umami·umami-db는 12-8)
+- `docker-compose.prod.yml`: nginx, certbot, frontend, backend, postgres, redis, backup, umami, umami-db (certbot은 12-3, backup은 12-5. 둘 다 `profiles`로 상주하지 않는다. umami·umami-db는 12-8)
   - 최상위 `name: blog-prod`. 로컬용 `docker-compose.yml`과 같은 `infra/`에 있어 이름을 주지 않으면 둘 다 프로젝트 이름이 `infra`가 되고, 볼륨(`infra_postgres-data`)을 함께 써 로컬 시드 DB로 운영 구성이 뜬다.
   - 이미지: `image: ghcr.io/mojunsul/blog-backend:${IMAGE_TAG:-latest}`(frontend는 `blog-frontend`)와 `build: ../backend`(`../frontend`)를 함께 둔다. 로컬은 `IMAGE_TAG=local`로 `up -d --build`, 서버는 `pull` 후 `up -d --no-build`(소스가 없어도 `build`는 빌드할 때만 읽힌다). deploy(12-6)도 이 이름으로 push한다. deploy 전의 첫 배포는 아래 '서버 준비'대로 서버에서 빌드한다.
   - 호스트에 여는 포트는 nginx `80:80`·`443:443`뿐이다. postgres·backend·frontend에는 `ports`를 두지 않는다 (같은 compose 네트워크에서 서비스 이름으로 접속). 예외는 루프백에만 묶는 umami `127.0.0.1:3001:3000`(대시보드 SSH 터널용, 12-8)이다.
   - postgres: `postgres:18`(로컬과 같다), `TZ: UTC`, named volume `postgres-data:/var/lib/postgresql`, `pg_isready` healthcheck(로컬과 같다)
     - `POSTGRES_DB: ${POSTGRES_DB:-blog}`, `POSTGRES_USER: ${POSTGRES_USER:-blog}` (로컬 compose와 같은 기본값)
     - `POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}`. 비밀번호만 기본값 없이 필수로 둔다. 비거나 없으면 compose가 컨테이너를 만들기 전에 실패해, 로컬 compose의 기본값 `blog`로 운영 DB가 뜨지 않는다.
-  - backend: 12-7의 환경변수를 `env_file`이 아니라 `environment`에 `${VAR}` 치환으로 넣는다 (값은 `infra/.env`). postgres healthy 이후 기동.
+  - backend: 12-7의 환경변수를 `env_file`이 아니라 `environment`에 `${VAR}` 치환으로 넣는다 (값은 `infra/.env`). postgres·redis healthy 이후 기동.
     - DB 값은 postgres와 같은 식을 쓴다: `DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-blog}`, `POSTGRES_USER: ${POSTGRES_USER:-blog}`, `POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?...}`. `infra/.env`에서 `POSTGRES_DB`·`POSTGRES_USER`를 비워도 두 서비스가 같은 기본값을 받는다 (`env_file`이면 빈 값이 backend에만 그대로 들어가 어긋난다).
+    - `REDIS_HOST: redis`, `REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}`(redis 서비스와 같은 식).
     - `JWT_SECRET`·`ADMIN_USERNAME`·`ADMIN_PASSWORD`는 기본값 없이 `${VAR}`. 비면 빈 문자열이 들어가 12-7대로 backend 기동이 멈춘다.
   - frontend: `API_INTERNAL_URL: http://backend:8080` (11장 'API 주소 처리'), `SITE_URL: ${SITE_URL:?SITE_URL is required}` (11장 'Metadata', 값은 `infra/.env`). 도메인이 들어가 저장소에 두지 않으므로 `.env`에서 받고, 비면 compose가 컨테이너를 만들기 전에 실패한다 (비어 있으면 글 상세가 모두 오류 화면이 된다).
+  - redis (M6, Refresh 토큰 저장소, 10-6): `redis:8`(메이저 태그, 12-7과 같은 이유), `ports` 없음.
+    - 비밀번호: `environment`에 `REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}`를 두고 `command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]`로 같은 값을 쓴다. `REDISCLI_AUTH`는 `redis-cli`가 읽는 변수라 healthcheck가 비밀번호를 인자로 받지 않는다. compose 네트워크 안이지만 PostgreSQL처럼 비밀번호를 둔다 (umami 등 같은 네트워크의 다른 컨테이너가 접속하지 못하게).
+    - healthcheck: `["CMD-SHELL", "redis-cli ping | grep -q PONG"]`(인증이 틀리면 `NOAUTH` 오류를 출력하고도 종료 코드가 0이라 출력을 본다), `interval: 5s`, `timeout: 3s`, `retries: 10`(postgres와 같다).
+    - 영속화: AOF(`--appendonly yes`, 기본 `appendfsync everysec`) + named volume `redis-data:/data`. 재시작·배포마다 관리자가 다시 로그인하지 않게 한다. 12-5 백업에는 넣지 않는다: 잃어도 다시 로그인하면 되고, 최대 1초분의 쓰기 손실도 같다.
 - PostgreSQL 데이터는 named volume으로 영속화
 - 비밀값은 서버의 `infra/.env`에만 둔다. 원본은 GitHub Secrets이고, 자동 배포부터는 deploy가 매번 `.env`를 다시 쓴다 (12-6 '`.env` 동기화')
-  - `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`(12-8), 그리고 비밀값은 아니지만 도메인이 든 `SITE_URL`(`https://blog.도메인`, 로컬에서 운영 compose를 띄울 때는 `https://localhost`)과 설치마다 다른 `UMAMI_WEBSITE_ID`(12-8) (Object Storage는 인스턴스 주체로 인증해 키가 없다, 12-5)
+  - `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `REDIS_PASSWORD`(12-2 redis, `openssl rand -hex 32`. 16진수라 `command`의 셸 인용에 걸리는 문자가 없다), `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`(12-8), 그리고 비밀값은 아니지만 도메인이 든 `SITE_URL`(`https://blog.도메인`, 로컬에서 운영 compose를 띄울 때는 `https://localhost`)과 설치마다 다른 `UMAMI_WEBSITE_ID`(12-8) (Object Storage는 인스턴스 주체로 인증해 키가 없다, 12-5)
   - 비밀값이 아닌 `IMAGE_TAG`(비우면 `latest`)도 `infra/.env.example`에 둔다. 로컬은 셸에서 `IMAGE_TAG=local`로 덮어쓴다. 서버 첫 배포(deploy 이슈 전)에는 `infra/.env`에 `IMAGE_TAG=local`을 둔다는 안내(아래 '서버 준비')도 같은 주석에 적는다.
   - `infra/.env.example`의 기본값 안내 주석은 로컬 compose 기준이므로, 운영 compose는 `POSTGRES_PASSWORD`가 필수라는 점을 함께 적는다.
   - `JWT_SECRET`은 `openssl rand -base64 32`로 만든다 (Base64, 디코딩 후 32바이트 이상, 10-6). 바꾸면 발급된 Access 토큰이 모두 무효가 된다.
   - 관리자 비밀번호 변경 (5장 '관리자 계정 생성', README에 같은 절차를 적는다). 저장소 폴더(`~/blog`)에서:
     1. GitHub Secret `ADMIN_PASSWORD`를 바꾼다 (서버 `.env`는 deploy가 덮어쓰므로 직접 고치지 않는다, 12-6).
-    2. `docker compose -f infra/docker-compose.prod.yml exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM admin"'` (`refresh_token`도 함께 지워져 로그인 상태가 풀린다. 이미 발급된 Access 토큰은 만료(15분)까지 남는다)
+    2. `docker compose -f infra/docker-compose.prod.yml exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM admin"'` (다시 만든 관리자는 id가 달라 Redis에 남은 Refresh 토큰이 재발급에서 거절되어 로그인 상태가 풀린다, 10-6. 이미 발급된 Access 토큰은 만료(15분)까지 남는다)
     3. Actions에서 deploy를 `workflow_dispatch`로 실행한다. `.env`가 바뀌어 backend 컨테이너가 다시 만들어진다 (`restart`는 컨테이너를 다시 만들지 않아 바뀐 값을 읽지 않는다).
     4. 새 비밀번호로 로그인한다. backend가 기동하지 않으면 `logs backend`에서 값 검사(5장) 오류를 보고 Secret을 고쳐 3을 다시 한다. 기동하지 못하면 deploy가 이전 `.env`로 롤백하므로 이전 비밀번호로 계정이 다시 만들어진다.
 - **서버 준비** (최초 1회, 절차는 README)
@@ -247,13 +252,13 @@ main 머지 (deploy.yml)
   | `DEPLOY_HOST` | 예약 공인 IP |
   | `DEPLOY_SSH_KEY` | 배포 전용 ed25519 개인 키 (공개 키는 서버 `ubuntu`의 `authorized_keys`, 비밀번호 없음) |
   | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 <IP>` 결과 (호스트 키 고정, `StrictHostKeyChecking`을 끄지 않는다) |
-  | `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SITE_URL`, `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`, `UMAMI_WEBSITE_ID` | 서버 `.env` 값 (12-2). `UMAMI_WEBSITE_ID`는 Umami 설치 뒤 등록한다(12-8 '설치', 그 전에는 빈 값이 들어간다). `UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET`도 아래 `SITE_URL`과 같은 이유로 이 값을 쓰는 변경이 머지되기 전에 등록한다. `SITE_URL`은 이 값을 쓰는 변경이 main에 머지되기 전에 등록한다 (등록 전에 머지하면 아래 '필수 Secret 검사'에서 배포가 멈춘다) |
+  | `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SITE_URL`, `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`, `UMAMI_WEBSITE_ID` | 서버 `.env` 값 (12-2). `UMAMI_WEBSITE_ID`는 Umami 설치 뒤 등록한다(12-8 '설치', 그 전에는 빈 값이 들어간다). `REDIS_PASSWORD`(#158)·`UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET`도 아래 `SITE_URL`과 같은 이유로 이 값을 쓰는 변경이 머지되기 전에 등록한다. `SITE_URL`은 이 값을 쓰는 변경이 main에 머지되기 전에 등록한다 (등록 전에 머지하면 아래 '필수 Secret 검사'에서 배포가 멈춘다) |
 - GitHub 러너의 IP는 고정되지 않으므로 22 포트는 `0.0.0.0/0`에 연다 (12-2 '서버 준비'). 비밀번호 로그인은 OCI Ubuntu 이미지 기본값대로 꺼져 있어 키로만 들어온다.
 
 **`.env` 동기화**: 원본은 GitHub Secrets 하나다. 배포마다 워크플로가 Secrets로 `.env` 내용을 만들어 서버로 보내고, 서버의 `.env`를 손으로 고치지 않는다 (고쳐도 다음 배포에서 덮어써진다). `POSTGRES_DB`·`POSTGRES_USER`는 compose 기본값(`blog`)을 쓰므로 보내지 않는다.
 - 값은 run 스텝의 `env:`로 받아 `printf 'POSTGRES_PASSWORD=%s\n...' "$POSTGRES_PASSWORD" ...`로 만들고 ssh 표준 입력으로 보낸다 (`umask 077; cat > ~/blog/infra/.env.next`). 명령 인자·`echo`·`set -x`로 다루지 않아 로그에 남지 않는다 (Actions의 시크릿 마스킹은 보조 수단). Actions는 스텝 로그 머리에 `env:` 목록과 액션의 `with:` 입력(예: `docker/login-action`의 `password`)을 `이름: ***`으로 출력하는데, 값이 출력된 것이 아니라 마스킹된 입력 목록이므로 허용한다 (아래 '확인 방법'의 로그 기준).
 
-**필수 Secret 검사**: '서버 배포' 스텝의 run 첫머리에서, 같은 스텝 `env:`로 받은 값 중 `UMAMI_WEBSITE_ID`(빈 값이 정상, 12-8)를 뺀 나머지(위 표의 `DEPLOY_*` 세 개와 `.env` 값 일곱 개)가 비었는지 본다. 빈 값마다 `::error::Secret <이름>이 등록되지 않았다` 한 줄(이름만, 값은 다루지 않는다)을 출력하고, 하나라도 있으면 서버에 접속하기 전에 종료 코드 1로 끝낸다 → 서버는 바뀌지 않고 워크플로 실패 메일이 간다 (6단계와 같다).
+**필수 Secret 검사**: '서버 배포' 스텝의 run 첫머리에서, 같은 스텝 `env:`로 받은 값 중 `UMAMI_WEBSITE_ID`(빈 값이 정상, 12-8)를 뺀 나머지(위 표의 `DEPLOY_*` 세 개와 `.env` 값 여덟 개)가 비었는지 본다. 빈 값마다 `::error::Secret <이름>이 등록되지 않았다` 한 줄(이름만, 값은 다루지 않는다)을 출력하고, 하나라도 있으면 서버에 접속하기 전에 종료 코드 1로 끝낸다 → 서버는 바뀌지 않고 워크플로 실패 메일이 간다 (6단계와 같다).
 - 이유: 등록하지 않은 Secret은 빈 문자열로 `.env`에 들어가고, compose의 `${VAR:?...}`는 빈 값도 오류로 보아 compose 파일 전체의 변수 보간이 실패한다. 그러면 Umami 값 하나가 빠져도 3단계의 첫 명령부터 실패해 블로그까지 롤백된다(Umami 실패를 무시하는 3단계 구분, 12-8 '실패 처리'가 닿지 않는다). 롤백은 앞 커밋으로 되돌아갈 뿐 원인을 알려 주지 않으므로, Secrets가 원본인 쪽에서 먼저 막고 빠진 이름을 바로 보인다. compose의 `:?`는 서버에서 손으로 compose를 실행할 때의 검사로 그대로 둔다.
 - Umami 값을 `${VAR:-}`로 바꿔 Umami만 실패하게 하는 방식은 택하지 않았다: 빈 비밀번호·`APP_SECRET`일 때의 동작이 `umami-db` 볼륨이 이미 초기화됐는지와 Umami 구현에 따라 달라지고, `SITE_URL` 같은 다른 필수 값의 누락은 여전히 롤백으로 간다.
 - 빌드·push 뒤에 검사한다: 목록을 이 스텝의 `env:` 하나에만 두려고 별도 스텝으로 앞당기지 않는다 (Secret 누락은 드물고, 늦어지는 것은 빌드 몇 분이다. push된 SHA 태그는 서버가 쓰지 않는다).
@@ -316,7 +321,7 @@ main 머지 (deploy.yml)
 - 실행 스테이지: `eclipse-temurin:21-jre`, `EXPOSE 8080`, `ENTRYPOINT ["java", "-jar", "application.jar"]`. JRE 이미지에 `curl`이 있어 compose healthcheck(12-2)에 쓸 수 있다.
 - 기본 프로필은 **이미지**에 `ENV SPRING_PROFILES_ACTIVE=prod`로 둔다. 이 이미지는 운영 전용이고(로컬은 IDE 실행, 12-1), compose에서 빠뜨렸을 때 Swagger가 켜지고 관리자·JWT 키 검사가 꺼진 기본 설정으로 뜨지 않게 한다. 필요하면 compose가 덮어쓴다.
 - JVM 옵션은 이미지에 넣지 않고 compose의 `JAVA_TOOL_OPTIONS`로 준다. 메모리 같은 값은 서버 사양에 따라 달라서다. 주지 않으면 JVM 기본값(컨테이너 메모리 인식)으로 뜬다.
-- 실행 시 필요한 환경변수: `DB_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`(`application-prod.yaml`), `JWT_SECRET`(10-6), `ADMIN_USERNAME`, `ADMIN_PASSWORD`(5장 '관리자 계정 생성'). 관리자·JWT 값이 비면 prod 설정에 따라 기동이 멈추고 컨테이너는 0이 아닌 코드로 종료한다.
+- 실행 시 필요한 환경변수: `DB_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `REDIS_HOST`, `REDIS_PASSWORD`(`application-prod.yaml`, Redis는 10-6), `JWT_SECRET`(10-6), `ADMIN_USERNAME`, `ADMIN_PASSWORD`(5장 '관리자 계정 생성'). 관리자·JWT 값이 비면 prod 설정에 따라 기동이 멈추고 컨테이너는 0이 아닌 코드로 종료한다.
 
 **frontend**
 - Node 버전은 `frontend/.nvmrc`(현재 `24`)와 같은 메이저 태그 `node:24-alpine`. Dockerfile은 `.nvmrc`를 읽지 못하므로 `.nvmrc`를 바꿀 때 Dockerfile의 태그도 같이 바꾼다.
@@ -328,7 +333,7 @@ main 머지 (deploy.yml)
 
 **확인 방법** (로컬, 이슈 완료 조건)
 - 빌드: `docker buildx build --platform linux/arm64 -t blog-backend:local --load backend`, frontend도 같다. 로컬 PostgreSQL·백엔드를 끈 상태에서 성공해야 한다.
-- backend: `infra/docker-compose.yml`의 PostgreSQL을 띄우고 `DB_URL=jdbc:postgresql://host.docker.internal:5432/blog`와 DB 계정, `JWT_SECRET`(`openssl rand -base64 32`), `ADMIN_USERNAME`·`ADMIN_PASSWORD`로 실행 → `curl localhost:8080/actuator/health`가 `UP`. 세 값 중 하나라도 빼면 컨테이너가 종료된다(`docker ps -a`의 Exited, 0이 아닌 코드). 관리자 값 검사는 `admin` 행이 없을 때만 하므로(5장 '관리자 계정 생성'), `ADMIN_*` 누락은 `docker compose down -v`로 비운 DB에서 성공 실행보다 먼저 확인한다.
+- backend: `infra/docker-compose.yml`의 PostgreSQL·Redis를 띄우고 `DB_URL=jdbc:postgresql://host.docker.internal:5432/blog`와 DB 계정, `REDIS_HOST=host.docker.internal`·`REDIS_PASSWORD=`(빈 값이면 비밀번호 없이 접속한다, 로컬 Redis는 비밀번호가 없다), `JWT_SECRET`(`openssl rand -base64 32`), `ADMIN_USERNAME`·`ADMIN_PASSWORD`로 실행 → `curl localhost:8080/actuator/health`가 `UP`. 세 값 중 하나라도 빼면 컨테이너가 종료된다(`docker ps -a`의 Exited, 0이 아닌 코드). 관리자 값 검사는 `admin` 행이 없을 때만 하므로(5장 '관리자 계정 생성'), `ADMIN_*` 누락은 `docker compose down -v`로 비운 DB에서 성공 실행보다 먼저 확인한다.
 - frontend: 시드 데이터가 있는 백엔드(`local` 프로필 `bootRun`)를 띄우고 `API_INTERNAL_URL=http://host.docker.internal:8080`만 주어 실행 → `curl localhost:3000/`의 글 목록과 `/posts/{slug}` 상세가 표시된다.
 - 실행 사용자: `docker exec <컨테이너> id -u`가 두 이미지 모두 `0`이 아니다.
 
