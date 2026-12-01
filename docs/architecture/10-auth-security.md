@@ -4,7 +4,7 @@
 | 쿠키 | 내용 | 속성 |
 |---|---|---|
 | `access_token` | JWT (15분) | HttpOnly, Secure, SameSite=Lax, Path=/api |
-| `refresh_token` | 랜덤 문자열 (14일), DB에는 SHA-256 해시 저장 | HttpOnly, Secure, SameSite=Lax, Path=/api/v1/auth |
+| `refresh_token` | 랜덤 문자열 (14일), Redis에는 SHA-256 해시 저장 (10-6) | HttpOnly, Secure, SameSite=Lax, Path=/api/v1/auth |
 | `XSRF-TOKEN` | CSRF 토큰 | **HttpOnly 아님** (JS가 읽어서 헤더로 보냄), SameSite=Lax, Path=/, Secure는 HTTPS 요청일 때만 (10-5) |
 | `post_viewed` | `1` (조회수 중복 방지, 24시간, 8-2) | HttpOnly, Secure, SameSite=Lax, Path=/api/v1/posts/{slug}/views |
 
@@ -31,7 +31,7 @@
 ```
 1. 쿠키에 XSRF-TOKEN이 없으면 → GET /api/v1/auth/csrf
 2. POST /api/v1/auth/login (X-XSRF-TOKEN 포함)
-   → BCrypt 검증 → access_token, refresh_token 쿠키 발급, refresh 해시 DB 저장
+   → BCrypt 검증 → access_token, refresh_token 쿠키 발급, refresh 해시 Redis 저장
 3. 관리자 요청 → 쿠키 자동 전송
    → JwtAuthenticationFilter가 access_token 검증 → SecurityContext 등록
 4. 401 (Access 만료) → 프론트가 POST /api/v1/auth/refresh 호출 (X-XSRF-TOKEN 포함) 후 원래 요청 1회 재시도
@@ -122,27 +122,47 @@
 - 아이디가 없을 때도 BCrypt 비교를 한 번 한다. 처음 한 번 만들어 둔 더미 해시(`passwordEncoder.encode`)와 비교해, 아이디 유무에 따라 응답 시간이 달라지지 않게 한다 (Spring Security `DaoAuthenticationProvider`의 `mitigateAgainstTimingAttack`과 같은 방식).
   - 정리하면 모든 경로에서 `passwordEncoder.matches`를 정확히 한 번 부르고, "관리자가 있음 && 비밀번호 72바이트 이하 && `matches`가 참"일 때만 성공이다. 그 외는 `BusinessException(INVALID_CREDENTIALS)`.
 - `AuthenticationManager`·`UserDetailsService`를 쓰지 않고 서비스에서 직접 비교한다. 로그인 경로가 하나뿐이라 위 규칙을 서비스 코드와 Mockito 테스트로 드러내는 편이 단순하다.
-- 성공하면 Access 토큰과 Refresh 토큰을 만들고 Refresh 해시를 저장한다 (`@Transactional`). 서비스는 `LoginResult(username, accessToken, refreshToken)`을 돌려주고, 쿠키는 컨트롤러가 `CookieUtil`로 붙인다.
+- 성공하면 Access 토큰과 Refresh 토큰을 만들고 Refresh 해시를 저장한다 (`@Transactional` 없음, 아래 재발급과 같은 이유). 서비스는 `LoginResult(username, accessToken, refreshToken)`을 돌려주고, 쿠키는 컨트롤러가 `CookieUtil`로 붙인다.
 
 **Refresh 토큰**
-- `refresh_token` 쿠키가 여러 개면(Path가 다른 예전 쿠키가 남은 경우) `access_token`과 같이 요청에 실린 순서의 **첫 값만** 쓴다(`@CookieValue`의 기본 동작). 재발급과 로그아웃이 같다. 브라우저는 Path가 긴 쿠키를 먼저 보내고 현재 발급분은 `Path=/api/v1/auth`이며 더 긴 Path로 발급한 적이 없으므로, 첫 값이 현재 발급분이다. 제약: `refresh_token`의 Path를 `/api/v1/auth`보다 길게 바꾸지 않는다. 바꾼다면 예전 쿠키를 `Max-Age=0`으로 지운다. 첫 값이 잘못됐으면 뒤 값이 유효해도 `401`(로그아웃은 그 값의 행을 지우려 하고 없으면 `204`)이다. Controller 테스트로 고정한다.
-- 원문: `SecureRandom` 32바이트(256bit)를 Base64URL(패딩 없음, 43자)로 인코딩한 문자열. JWT가 아니다 (DB에서 찾아 무효화하는 토큰이라 자체 검증 정보가 필요 없다).
-- 저장: 원문의 SHA-256을 소문자 16진수 64자로 `token_hash`에 저장한다 (6장, 원문 저장 금지). `expires_at`은 발급 + 14일(`Clock`), `created_at`은 `@CreatedDate`.
-- `RefreshToken` 엔티티(`domain/auth/entity`): `admin`은 `@ManyToOne(fetch = LAZY)`, `refresh_token` 테이블에 `updated_at`이 없어 `BaseTimeEntity`를 상속하지 않는다 (`Admin`과 같다). `used_at`(`Instant`, null 허용)은 Repository의 조건부 UPDATE로만 채운다 (엔티티에 setter를 두지 않는다). 컬럼은 `V2__add_refresh_token_used_at.sql`로 추가한다.
+- `refresh_token` 쿠키가 여러 개면(Path가 다른 예전 쿠키가 남은 경우) `access_token`과 같이 요청에 실린 순서의 **첫 값만** 쓴다(`@CookieValue`의 기본 동작). 재발급과 로그아웃이 같다. 브라우저는 Path가 긴 쿠키를 먼저 보내고 현재 발급분은 `Path=/api/v1/auth`이며 더 긴 Path로 발급한 적이 없으므로, 첫 값이 현재 발급분이다. 제약: `refresh_token`의 Path를 `/api/v1/auth`보다 길게 바꾸지 않는다. 바꾼다면 예전 쿠키를 `Max-Age=0`으로 지운다. 첫 값이 잘못됐으면 뒤 값이 유효해도 `401`(로그아웃은 그 값의 키를 지우려 하고 없으면 `204`)이다. Controller 테스트로 고정한다.
+- 원문: `SecureRandom` 32바이트(256bit)를 Base64URL(패딩 없음, 43자)로 인코딩한 문자열. JWT가 아니다 (저장소에서 찾아 무효화하는 토큰이라 자체 검증 정보가 필요 없다).
+
+**Refresh 토큰 저장소 (Redis, M6)**
+- 원문의 SHA-256을 소문자 16진수 64자(이하 해시)로 바꿔 키에 쓴다 (원문 저장 금지). Redis 서버는 12-2.
+  | 키 | 타입 | 값 | TTL |
+  |---|---|---|---|
+  | `refresh_token:{해시}` | Hash | `adminId`, 재발급에 쓴 뒤 `used`=`1` | 발급 + 14일 (`EXPIRE 1209600`) |
+  | `refresh_token:admin:{adminId}` | Set | 그 관리자에게 발급한 해시들 | 발급할 때마다 14일로 다시 설정 |
+- 만료는 Redis TTL이 정한다. 키가 사라진 토큰은 없는 토큰과 같고, 만료 정리 스케줄러를 두지 않는다. 만료 판정에 `Clock`을 쓰지 않으므로(Redis 서버 시각) 만료 경계는 테스트하지 않고, Repository 테스트로 TTL이 설정됐는지만 본다.
+- 값에 username이 아니라 `adminId`를 두는 이유: 비밀번호 변경 절차(5장 '관리자 계정 생성')로 `admin` 행을 지우고 다시 만들면 id가 새로 매겨져(IDENTITY), 남은 토큰은 아래 재발급 2에서 관리자를 찾지 못해 거절된다. username이면 같은 이름으로 다시 만든 관리자에게 이전 토큰이 이어진다.
+- `RefreshTokenRepository`(`domain/auth/repository`, `@Repository` 클래스)가 `StringRedisTemplate`으로 다룬다. Spring Data Redis의 `@RedisHash` 리포지토리는 아래 `markUsed` 같은 조건부 갱신을 표현할 수 없고, 보조 인덱스에 TTL로 사라진 키가 남아 쓰지 않는다.
+  - `save(해시, adminId)`: 두 키의 `HSET`·`EXPIRE`·`SADD`·`EXPIRE`를 `MULTI`/`EXEC`(`SessionCallback`)로 묶는다. 중간에 끊겨 TTL 없는 키가 남지 않게 한다.
+  - `markUsed(해시)`: Lua 스크립트 하나(`DefaultRedisScript`)로 키 확인과 `used` 표시를 원자적으로 하고 `MarkUsedResult(status, adminId)`(record, `status`는 enum)를 돌려준다. 키 없음 → `NOT_FOUND`(`adminId` null), `used` 없음 → 표시하고 `MARKED`, `used` 있음 → `REUSED`. 스크립트가 원자적으로 실행되므로 같은 토큰의 동시 요청 중 하나만 `MARKED`다 (조회 후 갱신으로 나누면 둘 다 성공할 수 있다).
+  - `deleteByTokenHash(해시)`: 토큰 키만 `DEL`한다. Set의 해시는 남겨 둔다 (아래 전체 삭제에서 없는 키를 `DEL`해도 무해하고, Set은 TTL로 사라진다).
+  - `deleteAllByAdminId(adminId)`: Set의 해시를 읽어 각 토큰 키와 Set을 `DEL`한다. 읽기와 삭제 사이에 그 관리자의 새 토큰이 발급되면 남을 수 있는데, 관리자 1명이라 받아들인다.
+- Redis 연결 실패·응답 지연(`spring.data.redis.timeout: 2s`, Lettuce 기본 60초는 요청을 너무 오래 붙잡는다)은 잡지 않아 `500` `INTERNAL_ERROR`(9장)가 된다. 재시도하지 않는다. 로그인·재발급·로그아웃만 실패하고 공개 API는 Redis를 쓰지 않아 영향이 없다.
+- 기존 `refresh_token` 테이블은 `V3__drop_refresh_token.sql`로 지우고 `RefreshToken` 엔티티·`RefreshTokenFixture`, `RefreshTokenCleaner`, `SchedulingConfig`(다른 `@Scheduled`가 없다)도 지운다. 행을 Redis로 옮기지 않는다: 배포 뒤 관리자가 한 번 다시 로그인하면 된다.
+- 메모리: 키 하나가 수백 바이트이고 14일 안의 로그인·재발급 수만큼만 남아 `maxmemory`를 두지 않는다.
 
 **재발급 (`AuthService.refresh`)**
-- `@Transactional(noRollbackFor = BusinessException.class)`. 재사용 감지에서 토큰을 지운 뒤 `INVALID_REFRESH_TOKEN`을 던지므로, 기본 롤백이면 삭제가 취소된다. 이 설정이 빠지면 감지가 조용히 무력화되므로 mock 테스트가 아닌 통합 테스트로 고정한다 (실제 트랜잭션과 DB 필요).
+- `@Transactional`을 두지 않는다 (DB 쓰기가 없고, Redis 명령은 DB 트랜잭션에 묶이지 않는다).
 - 순서
   1. 쿠키 값이 `null`·`isBlank()`면 `INVALID_REFRESH_TOKEN`.
-  2. 원문의 SHA-256 해시로 `RefreshTokenRepository.markUsed(hash, now)`를 부른다. `UPDATE ... SET used_at = :now WHERE token_hash = :hash AND used_at IS NULL AND expires_at > :now` 한 문장이고 영향 행 수를 돌려준다. **만료는 `expires_at <= now`**로 정의하고 (경계 시각 포함), 아래 4와 만료 정리도 이 정의를 따른다. 조회 후 갱신으로 나누면 동시 요청 둘이 모두 성공할 수 있어, 조건부 UPDATE의 행 잠금으로 하나만 성공하게 한다 (낙관적 락·`SELECT FOR UPDATE` 불필요).
-  3. 영향 행이 1이면 성공: 그 행의 관리자로 Access 토큰과 새 Refresh 토큰(행 저장)을 만들어 `LoginResult`로 돌려준다 (로그인과 같은 생성 코드를 쓴다).
-  4. 영향 행이 0이면 해시로 행을 찾는다. 행이 있고 `used_at`이 있으며 `expires_at > now`(만료 아님)이면 재사용: 그 관리자의 Refresh 토큰을 모두 삭제하고 `WARN`(username만, 토큰 값·해시 금지)을 남긴 뒤 `INVALID_REFRESH_TOKEN`. 그 외(행 없음, 만료)는 로그 없이 `INVALID_REFRESH_TOKEN`.
-- 만료된 쓴 토큰을 재사용으로 보지 않는 이유: 만료 후에는 어차피 못 쓰는 토큰이고, 정리 시각에 따라 같은 입력의 결과(전체 삭제 여부)가 달라지지 않게 한다.
-- 로그인이 기존 행을 유지하므로(8-3) 재사용 감지의 전체 삭제는 다른 기기의 로그인도 끊는다. 의도한 동작이다.
+  2. 해시로 `markUsed`를 부른다.
+     - `MARKED`: `adminRepository.findById(adminId)`. 있으면 Access 토큰과 새 Refresh 토큰(`save`)을 만들어 `LoginResult`로 돌려준다 (로그인과 같은 생성 코드). 없으면(관리자를 지우고 다시 만든 경우) 로그 없이 `INVALID_REFRESH_TOKEN`.
+     - `REUSED`: 재사용. `deleteAllByAdminId(adminId)` 뒤 `WARN`(`adminId`만, 토큰 값·해시 금지)을 남기고 `INVALID_REFRESH_TOKEN`. username 대신 `adminId`를 남겨 관리자 조회를 하지 않는다 (관리자 1명이라 구분에 충분하다).
+     - `NOT_FOUND`(위조, 만료, 로그아웃): 로그 없이 `INVALID_REFRESH_TOKEN`.
+- 만료된 쓴 토큰은 키가 사라져 `NOT_FOUND`이므로 재사용으로 보지 않는다. 만료 후에는 어차피 못 쓰는 토큰이다.
+- 로그인이 기존 토큰을 유지하므로(8-3) 재사용 감지의 전체 삭제는 다른 기기의 로그인도 끊는다. 의도한 동작이다.
 
 **로그아웃 (`AuthService.logout`)**
-- 쿠키 값이 있으면 해시로 `deleteByTokenHash`, 없으면 아무것도 하지 않는다. 결과와 관계없이 컨트롤러가 `204`와 만료 쿠키 둘을 내린다 (8-3). 로그를 남기지 않는다.
+- 쿠키 값이 있으면 해시로 `deleteByTokenHash`, 없으면 아무것도 하지 않는다. 결과(키 유무)와 관계없이 컨트롤러가 `204`와 만료 쿠키 둘을 내린다 (8-3). 로그를 남기지 않는다.
 
-**만료 정리**
-- `RefreshTokenCleaner`(`domain/auth/scheduler`, `@Component`)의 `@Scheduled`가 매일 04:00 KST에 `deleteByExpiresAtLessThanEqual(now)`로 만료(`expires_at <= now`)된 행을 지운다 (`@Transactional`, `cron = "0 0 4 * * *"`, `zone = "Asia/Seoul"`로 서버 시간대에 기대지 않는다). 쓴 행도 같은 `expires_at`을 가지므로 따로 구분하지 않는다. 만료된 행은 재발급에서 이미 거절되므로 정리가 늦어도 보안에는 영향이 없고, 하루 한 번이면 행 수(관리자 1명, 로그인·재발급 횟수)에 충분하다. 로그는 남기지 않는다 (5장 로깅).
-- `@EnableScheduling`은 `global/config/SchedulingConfig`에 둔다. 단일 서버라 중복 실행 방지(분산 락)는 두지 않는다.
+**Redis 설정과 테스트**
+- 의존성 `spring-boot-starter-data-redis`(Lettuce). 설정은 `application.yaml`에 `spring.data.redis.timeout: 2s`만 두고 host·port는 기본값(`localhost:6379`, local은 `infra/docker-compose.yml`의 Redis, 12-1)을 쓴다. `application-prod.yaml`은 `host: ${REDIS_HOST}`, `password: ${REDIS_PASSWORD}`(12-2).
+- Actuator의 Redis 헬스 인디케이터(Boot 기본)를 끄지 않는다. Redis가 죽으면 `/actuator/health`가 `DOWN`이 되어 배포(12-6)가 롤백된다: 로그인할 수 없는 상태로 배포를 끝내지 않는다.
+- 테스트는 Testcontainers `redis:8`(`GenericContainer`, 포트 6379)을 PostgreSQL과 같이 `TestContainers`에 두고 모든 테스트가 공유한다.
+  - Repository: `RedisRepositoryTestSupport`(`@DataRedisTest` + Redis 컨테이너 + `@ActiveProfiles("test")`, 의존성 `spring-boot-starter-data-redis-test`). `@DataRedisTest`는 직접 만든 `@Repository` 클래스를 올리지 않으므로 테스트가 `@Import(RefreshTokenRepository.class)`한다. `save`의 두 키와 TTL(`getExpire`가 1209000초 초과, 1209600초 이하), `markUsed`의 세 결과, 같은 토큰을 두 번 `markUsed`하면 `MARKED` → `REUSED`, `deleteAllByAdminId`가 다른 관리자의 키를 지우지 않음을 확인한다. 각 테스트 전에 `flushDb`.
+  - Service(Mockito): 재발급의 다섯 갈래(빈 값, `MARKED`+관리자 있음·없음, `REUSED`, `NOT_FOUND`).
+  - 통합(`IntegrationTestSupport`, Redis 등록 추가): 로그인하면 `refresh_token:{64자 소문자 16진수}` 하나와 `refresh_token:admin:{adminId}` 하나만 생기고 원문이 든 키는 없다, 재발급 회전, 재사용하면 그 관리자의 키가 모두 지워진다, 로그아웃하면 키가 지워진다. 이전 `noRollbackFor` 통합 테스트는 이유가 없어져 지운다.

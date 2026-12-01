@@ -12,5 +12,6 @@ public abstract class IntegrationTestSupport {
 	@DynamicPropertySource
 	static void datasource(DynamicPropertyRegistry registry) {
 		TestContainers.registerDatasource(registry);
+		TestContainers.registerRedis(registry);
 	}
 }

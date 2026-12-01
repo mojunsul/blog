@@ -10,10 +10,6 @@ import static org.mockito.Mockito.never;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.Optional;
 
@@ -23,18 +19,18 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import io.github.mojunsul.blog.domain.auth.dto.LoginResult;
 import io.github.mojunsul.blog.domain.auth.entity.Admin;
-import io.github.mojunsul.blog.domain.auth.entity.RefreshToken;
 import io.github.mojunsul.blog.domain.auth.repository.AdminRepository;
+import io.github.mojunsul.blog.domain.auth.repository.MarkUsedResult;
+import io.github.mojunsul.blog.domain.auth.repository.MarkUsedResult.Status;
 import io.github.mojunsul.blog.domain.auth.repository.RefreshTokenRepository;
 import io.github.mojunsul.blog.fixture.AdminFixture;
-import io.github.mojunsul.blog.fixture.RefreshTokenFixture;
 import io.github.mojunsul.blog.global.exception.BusinessException;
 import io.github.mojunsul.blog.global.exception.ErrorCode;
 import io.github.mojunsul.blog.global.security.JwtProvider;
@@ -42,7 +38,6 @@ import io.github.mojunsul.blog.global.security.JwtProvider;
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
 
-	private static final Instant NOW = Instant.parse("2026-10-20T00:00:00Z");
 	private static final String DUMMY_HASH = "dummy-hash";
 
 	@Mock
@@ -62,8 +57,13 @@ class AuthServiceTest {
 	@BeforeEach
 	void setUp() {
 		given(passwordEncoder.encode(any())).willReturn(DUMMY_HASH);
-		authService = new AuthService(adminRepository, refreshTokenRepository, passwordEncoder, jwtProvider,
-			Clock.fixed(NOW, ZoneOffset.UTC));
+		authService = new AuthService(adminRepository, refreshTokenRepository, passwordEncoder, jwtProvider);
+	}
+
+	private static Admin admin() {
+		Admin admin = AdminFixture.admin("admin");
+		ReflectionTestUtils.setField(admin, "id", 1L);
+		return admin;
 	}
 
 	private static String sha256Hex(String value) throws NoSuchAlgorithmException {
@@ -72,9 +72,9 @@ class AuthServiceTest {
 	}
 
 	@Test
-	void 로그인하면_Refresh_토큰의_해시와_14일_뒤_만료_시각을_저장한다() throws Exception {
+	void 로그인하면_Refresh_토큰의_해시와_관리자_id를_저장한다() throws Exception {
 		// given
-		Admin admin = AdminFixture.admin("admin");
+		Admin admin = admin();
 		given(adminRepository.findByUsername("admin")).willReturn(Optional.of(admin));
 		given(passwordEncoder.matches("password", admin.getPassword())).willReturn(true);
 		given(jwtProvider.createAccessToken("admin")).willReturn("access");
@@ -83,15 +83,10 @@ class AuthServiceTest {
 		LoginResult result = authService.login("admin", "password");
 
 		// then
-		ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
-		then(refreshTokenRepository).should().save(captor.capture());
-		RefreshToken saved = captor.getValue();
 		assertThat(result.username()).isEqualTo("admin");
 		assertThat(result.accessToken()).isEqualTo("access");
-		assertThat(result.refreshToken()).hasSize(43).isNotEqualTo(saved.getTokenHash());
-		assertThat(saved.getTokenHash()).isEqualTo(sha256Hex(result.refreshToken()));
-		assertThat(saved.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofDays(14)));
-		assertThat(saved.getAdmin()).isSameAs(admin);
+		assertThat(result.refreshToken()).hasSize(43);
+		then(refreshTokenRepository).should().save(sha256Hex(result.refreshToken()), 1L);
 	}
 
 	@Test
@@ -104,7 +99,7 @@ class AuthServiceTest {
 		assertThatThrownBy(() -> authService.login("nobody", "password")).isInstanceOf(BusinessException.class)
 			.extracting(e -> ((BusinessException)e).errorCode()).isEqualTo(ErrorCode.INVALID_CREDENTIALS);
 		then(passwordEncoder).should().matches("password", DUMMY_HASH);
-		then(refreshTokenRepository).should(never()).save(any());
+		then(refreshTokenRepository).should(never()).save(any(), any());
 	}
 
 	@Test
@@ -117,7 +112,7 @@ class AuthServiceTest {
 		// when & then
 		assertThatThrownBy(() -> authService.login("admin", "wrong")).isInstanceOf(BusinessException.class)
 			.extracting(e -> ((BusinessException)e).errorCode()).isEqualTo(ErrorCode.INVALID_CREDENTIALS);
-		then(refreshTokenRepository).should(never()).save(any());
+		then(refreshTokenRepository).should(never()).save(any(), any());
 	}
 
 	@Test
@@ -133,7 +128,7 @@ class AuthServiceTest {
 		assertThatThrownBy(() -> authService.login("admin", longPassword)).isInstanceOf(BusinessException.class)
 			.extracting(e -> ((BusinessException)e).errorCode()).isEqualTo(ErrorCode.INVALID_CREDENTIALS);
 		then(passwordEncoder).should().matches(longPassword, admin.getPassword());
-		then(refreshTokenRepository).should(never()).save(any());
+		then(refreshTokenRepository).should(never()).save(any(), any());
 	}
 
 	private void assertInvalidRefreshToken(String refreshToken) {
@@ -144,26 +139,32 @@ class AuthServiceTest {
 	@Test
 	void 재발급하면_새_Access_토큰과_Refresh_토큰을_발급하고_새_해시를_저장한다() throws Exception {
 		// given
-		Admin admin = AdminFixture.admin("admin");
-		String hash = sha256Hex("old-token");
-		given(refreshTokenRepository.markUsed(hash, NOW)).willReturn(1);
-		given(refreshTokenRepository.findByTokenHash(hash))
-			.willReturn(Optional.of(RefreshTokenFixture.refreshToken(admin, hash, NOW.plusSeconds(60))));
+		Admin admin = admin();
+		given(refreshTokenRepository.markUsed(sha256Hex("old-token")))
+			.willReturn(new MarkUsedResult(Status.MARKED, 1L));
+		given(adminRepository.findById(1L)).willReturn(Optional.of(admin));
 		given(jwtProvider.createAccessToken("admin")).willReturn("access");
 
 		// when
 		LoginResult result = authService.refresh("old-token");
 
 		// then
-		ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
-		then(refreshTokenRepository).should().save(captor.capture());
-		RefreshToken saved = captor.getValue();
 		assertThat(result.username()).isEqualTo("admin");
 		assertThat(result.accessToken()).isEqualTo("access");
 		assertThat(result.refreshToken()).hasSize(43).isNotEqualTo("old-token");
-		assertThat(saved.getTokenHash()).isEqualTo(sha256Hex(result.refreshToken()));
-		assertThat(saved.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofDays(14)));
-		assertThat(saved.getAdmin()).isSameAs(admin);
+		then(refreshTokenRepository).should().save(sha256Hex(result.refreshToken()), 1L);
+	}
+
+	@Test
+	void 재발급_토큰의_관리자가_없으면_INVALID_REFRESH_TOKEN이다() throws Exception {
+		// given
+		given(refreshTokenRepository.markUsed(sha256Hex("old-token")))
+			.willReturn(new MarkUsedResult(Status.MARKED, 1L));
+		given(adminRepository.findById(1L)).willReturn(Optional.empty());
+
+		// when & then
+		assertInvalidRefreshToken("old-token");
+		then(refreshTokenRepository).should(never()).save(any(), any());
 	}
 
 	@ParameterizedTest
@@ -178,55 +179,24 @@ class AuthServiceTest {
 	@Test
 	void 없는_토큰으로_재발급하면_전체_삭제_없이_INVALID_REFRESH_TOKEN이다() throws Exception {
 		// given
-		String hash = sha256Hex("unknown");
-		given(refreshTokenRepository.markUsed(hash, NOW)).willReturn(0);
-		given(refreshTokenRepository.findByTokenHash(hash)).willReturn(Optional.empty());
+		given(refreshTokenRepository.markUsed(sha256Hex("unknown")))
+			.willReturn(new MarkUsedResult(Status.NOT_FOUND, null));
 
 		// when & then
 		assertInvalidRefreshToken("unknown");
-		then(refreshTokenRepository).should(never()).deleteByAdmin(any());
-		then(refreshTokenRepository).should(never()).save(any());
+		then(refreshTokenRepository).should(never()).deleteAllByAdminId(any());
+		then(refreshTokenRepository).should(never()).save(any(), any());
 	}
 
 	@Test
-	void 만료된_미사용_토큰으로_재발급하면_전체_삭제_없이_INVALID_REFRESH_TOKEN이다() throws Exception {
+	void 이미_쓴_토큰으로_재발급하면_관리자의_토큰을_모두_삭제하고_INVALID_REFRESH_TOKEN이다() throws Exception {
 		// given
-		String hash = sha256Hex("expired");
-		given(refreshTokenRepository.markUsed(hash, NOW)).willReturn(0);
-		given(refreshTokenRepository.findByTokenHash(hash))
-			.willReturn(Optional.of(RefreshTokenFixture.refreshToken(AdminFixture.admin(), hash, NOW)));
-
-		// when & then
-		assertInvalidRefreshToken("expired");
-		then(refreshTokenRepository).should(never()).deleteByAdmin(any());
-	}
-
-	@Test
-	void 만료_전에_이미_쓴_토큰으로_재발급하면_관리자의_토큰을_모두_삭제하고_INVALID_REFRESH_TOKEN이다() throws Exception {
-		// given
-		Admin admin = AdminFixture.admin();
-		String hash = sha256Hex("used");
-		given(refreshTokenRepository.markUsed(hash, NOW)).willReturn(0);
-		given(refreshTokenRepository.findByTokenHash(hash)).willReturn(Optional.of(
-			RefreshTokenFixture.usedRefreshToken(admin, hash, NOW.plusSeconds(1), NOW.minusSeconds(10))));
+		given(refreshTokenRepository.markUsed(sha256Hex("used"))).willReturn(new MarkUsedResult(Status.REUSED, 1L));
 
 		// when & then
 		assertInvalidRefreshToken("used");
-		then(refreshTokenRepository).should().deleteByAdmin(admin);
-		then(refreshTokenRepository).should(never()).save(any());
-	}
-
-	@Test
-	void 만료된_쓴_토큰으로_재발급하면_전체_삭제_없이_INVALID_REFRESH_TOKEN이다() throws Exception {
-		// given
-		String hash = sha256Hex("used-expired");
-		given(refreshTokenRepository.markUsed(hash, NOW)).willReturn(0);
-		given(refreshTokenRepository.findByTokenHash(hash)).willReturn(Optional.of(
-			RefreshTokenFixture.usedRefreshToken(AdminFixture.admin(), hash, NOW, NOW.minusSeconds(10))));
-
-		// when & then
-		assertInvalidRefreshToken("used-expired");
-		then(refreshTokenRepository).should(never()).deleteByAdmin(any());
+		then(refreshTokenRepository).should().deleteAllByAdminId(1L);
+		then(refreshTokenRepository).should(never()).save(any(), any());
 	}
 
 	@Test

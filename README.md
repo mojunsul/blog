@@ -19,7 +19,7 @@ main에 머지하면(`backend/`·`frontend/`·`infra/`·`deploy.yml`이 바뀐 �
   | `DEPLOY_HOST` | 예약 공인 IP |
   | `DEPLOY_SSH_KEY` | 배포 전용 ed25519 개인 키 (공개 키는 서버 `ubuntu`의 `authorized_keys`) |
   | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 <IP>` 결과 |
-  | `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` | 서버 `.env` 값 |
+  | `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` | 서버 `.env` 값 |
   | `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`, `UMAMI_WEBSITE_ID` | Umami 값 (`UMAMI_WEBSITE_ID`는 설치 뒤 등록, 아래 "방문자 분석") |
 
   배포 전용 키는 `ssh-keygen -t ed25519 -N '' -f deploy_key`로 만들고, 개인 키는 Secret에만 두고 로컬 파일은 지운다.
@@ -55,7 +55,7 @@ main에 머지하면(`backend/`·`frontend/`·`infra/`·`deploy.yml`이 바뀐 �
    ```
    #109 머지 전 검증 때만 이 단계 뒤에 `git checkout chore/#109-server-https`를 하고, 마지막의 "#109 머지 전 검증 뒤 main으로 복귀"를 따른다. 머지 후 새로 구성할 때는 둘 다 건너뛴다.
 3. **DNS**: Cloudflare DNS에 A 레코드 `blog` → 예약 공인 IP, 프록시 상태는 **DNS only**(회색 구름). `dig +short blog.도메인`이 그 IP를 돌려주는지 확인한다.
-4. **`.env`**: `cp infra/.env.example infra/.env && chmod 600 infra/.env` 후 채운다 (`JWT_SECRET`은 `openssl rand -base64 32`). 서버 첫 배포는 `IMAGE_TAG=local`.
+4. **`.env`**: `cp infra/.env.example infra/.env && chmod 600 infra/.env` 후 채운다 (`JWT_SECRET`은 `openssl rand -base64 32`, `REDIS_PASSWORD`는 `openssl rand -hex 32`). 서버 첫 배포는 `IMAGE_TAG=local`.
 5. **인증서 최초 발급** (저장소 폴더에서)
    ```bash
    docker run -d --rm --name acme -p 80:80 -v "$PWD/infra/certbot/www:/usr/share/nginx/html:ro" nginx:1-alpine
@@ -260,7 +260,7 @@ OCI 설정 (콘솔, 최초 1회. 위 'OCI 설정'의 동적 그룹 `blog-backup`
 저장소 폴더(`~/blog`)에서:
 
 1. GitHub Secret `ADMIN_PASSWORD`를 바꾼다 (서버 `.env`는 deploy가 덮어쓰므로 직접 고치지 않는다).
-2. 기존 계정을 지운다 (`refresh_token`도 함께 지워져 로그인 상태가 풀린다. 이미 발급된 Access 토큰은 만료(15분)까지 남는다).
+2. 기존 계정을 지운다 (Redis의 Refresh 토큰은 새 관리자의 id와 달라 재발급에서 거절되어 로그인 상태가 풀린다. 이미 발급된 Access 토큰은 만료(15분)까지 남는다).
    ```bash
    docker compose -f infra/docker-compose.prod.yml exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM admin"'
    ```

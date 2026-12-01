@@ -6,7 +6,7 @@
 backend/src/main/java/io/github/mojunsul/blog/
 ├ BlogApplication.java
 ├ global/
-│  ├ config/          # QuerydslConfig, JpaAuditingConfig, OpenApiConfig, ClockConfig, PasswordEncoderConfig, SchedulingConfig, AdminProperties, AuthProperties
+│  ├ config/          # QuerydslConfig, JpaAuditingConfig, OpenApiConfig, ClockConfig, PasswordEncoderConfig, AdminProperties, AuthProperties
 │  ├ security/        # SecurityConfig, JwtProvider, JwtAuthenticationFilter, CookieUtil,
 │  │                  # ProblemDetailAuthenticationEntryPoint, ProblemDetailAccessDeniedHandler, ProblemDetailRequestRejectedHandler
 │  ├ exception/       # ErrorCode, BusinessException, GlobalExceptionHandler, ProblemDetailFactory, ProblemDetailResponseWriter
@@ -38,8 +38,8 @@ backend/src/main/java/io/github/mojunsul/blog/
    │  ├ service/      # ImageService, ImageStorage(인터페이스), OciImageStorage(prod), UnavailableImageStorage(prod 밖)
    │  ├ entity/       # ImageType (형식 판정 enum, PostStatus처럼 도메인 값을 둔다)
    │  └ dto/          # ImageUploadResponse
-   └ auth/            # AuthController, AuthService, Admin·AdminRepository, RefreshToken·RefreshTokenRepository,
-                      # scheduler/RefreshTokenCleaner (@Scheduled)
+   └ auth/            # AuthController, AuthService, Admin·AdminRepository,
+                      # RefreshTokenRepository(Redis, StringRedisTemplate)·MarkUsedResult (10-6)
 
 backend/src/main/resources/
 ├ application.yaml          # 공통
@@ -47,12 +47,14 @@ backend/src/main/resources/
 ├ application-prod.yaml     # 운영 (값은 환경변수 주입, Swagger 비활성화)
 └ db/migration/
    ├ V1__init_schema.sql
-   └ V2__add_refresh_token_used_at.sql
+   ├ V2__add_refresh_token_used_at.sql
+   └ V3__drop_refresh_token.sql       # Refresh 토큰을 Redis로 옮김 (10-6)
 
 backend/src/test/java/io/github/mojunsul/blog/
 ├ support/
-│  ├ TestContainers.java               # PostgreSQL 컨테이너 하나를 모든 테스트가 공유
+│  ├ TestContainers.java               # PostgreSQL·Redis 컨테이너 하나씩을 모든 테스트가 공유
 │  ├ RepositoryTestSupport.java        # @DataJpaTest + Testcontainers + @ActiveProfiles("test")
+│  ├ RedisRepositoryTestSupport.java   # @DataRedisTest + Testcontainers + @ActiveProfiles("test") (10-6)
 │  └ IntegrationTestSupport.java       # @SpringBootTest + Testcontainers + @ActiveProfiles("test")
 ├ fixture/                              # 엔티티별 테스트 데이터 (PostFixture ...)
 └ domain/...                            # 도메인별 Repository / Service / Controller 테스트
@@ -108,7 +110,7 @@ backend/src/test/java/io/github/mojunsul/blog/
 - 정상 흐름에서는 조회 로그를 남기지 않는다 (요청 기록은 Nginx 접근 로그가 담당). 서비스에서는 관리자 행위(로그인 성공·실패, 글·카테고리 생성·수정·삭제, 이미지 업로드(M6))와 보안 이벤트(Refresh 토큰 재사용 감지)만 `INFO`/`WARN`으로 남긴다 (M2).
   - 카테고리 생성·수정·삭제는 `CategoryService`가 성공한 뒤 `INFO`로 `id`(생성·수정은 `slug`도)만 남긴다. `name`은 로그에 넣지 않는다 (8-4).
   - 글 생성·수정·삭제는 `PostService`가 같은 방식으로 남긴다 (`id`, 생성·수정은 `slug`도). `title`은 로그에 넣지 않는다 (8-4).
-  - 재사용 감지는 `AuthService`가 `WARN`으로 남긴다(username만). 이어서 던지는 `INVALID_REFRESH_TOKEN`의 `GlobalExceptionHandler` `WARN`과 별개이고, 재사용이 아닌 재발급 실패는 후자만 남는다.
+  - 재사용 감지는 `AuthService`가 `WARN`으로 남긴다(`adminId`만, 10-6). 이어서 던지는 `INVALID_REFRESH_TOKEN`의 `GlobalExceptionHandler` `WARN`과 별개이고, 재사용이 아닌 재발급 실패는 후자만 남는다.
   - 로그인 성공은 `AuthService`가 `INFO`로 username만 남긴다. 로그인 실패는 `BusinessException(INVALID_CREDENTIALS)`라 `GlobalExceptionHandler`의 `WARN`(`code`, 요청 경로)이 그 기록이고, 서비스에서 따로 남기지 않는다 (같은 실패가 두 번 기록되지 않게). 실패 로그에 입력된 username을 넣지 않는다: 비밀번호를 username 칸에 잘못 입력하면 그대로 로그에 남고, 줄바꿈이 든 값으로 로그 줄을 위조할 수 있다. 누가 시도했는지는 `requestId`로 Nginx 접근 로그(IP)와 연결해 본다.
 - **요청 추적 ID**: `RequestIdFilter`가 모든 요청에 ID를 정해 MDC(`requestId`)에 넣고, 응답 헤더 `X-Request-Id`로 돌려준다. 로그 패턴에 `requestId`를 출력해 한 요청의 로그를 묶어 본다.
   - 요청에 `X-Request-Id`가 있고 형식(`^[A-Za-z0-9-]{1,64}$`)에 맞으면 그 값을 쓰고, 없거나 형식이 다르면 UUID를 만든다 (로그 위조 방지).
@@ -141,7 +143,7 @@ backend/src/test/java/io/github/mojunsul/blog/
 - 생성하면 `INFO`로 username만 남긴다 (5장 관리자 행위 로그).
 - `PasswordEncoder` 빈은 `BCryptPasswordEncoder`(기본 강도)로 `global/config/PasswordEncoderConfig`에 둔다. `SecurityConfig`와 분리해 Security 설정 변경과 섞이지 않게 한다.
 - `Admin` 엔티티는 `BaseTimeEntity`를 상속하지 않는다 (`admin` 테이블에 `updated_at`이 없다). `createdAt`만 `@CreatedDate`로 채운다.
-- 비밀번호·username 변경: API를 두지 않는다. 서버에서 `admin` 행을 지우고(`refresh_token`은 `ON DELETE CASCADE`로 함께 삭제) `infra/.env`의 값을 바꾼 뒤 backend를 재시작하면 새 값으로 다시 만들어진다 (12-2).
+- 비밀번호·username 변경: API를 두지 않는다. 서버에서 `admin` 행을 지우고(Redis에 남은 Refresh 토큰은 새 관리자의 id와 달라 재발급에서 거절되고 TTL로 사라진다, 10-6) `infra/.env`의 값을 바꾼 뒤 backend를 재시작하면 새 값으로 다시 만들어진다 (12-2).
 
 ---
 

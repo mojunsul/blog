@@ -13,7 +13,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 
 import io.github.mojunsul.blog.domain.auth.repository.AdminRepository;
-import io.github.mojunsul.blog.domain.auth.repository.RefreshTokenRepository;
 import io.github.mojunsul.blog.domain.category.repository.CategoryRepository;
 import io.github.mojunsul.blog.fixture.AdminFixture;
 import io.github.mojunsul.blog.support.IntegrationTestSupport;
@@ -33,9 +32,6 @@ class AdminCategoryIntegrationTest extends IntegrationTestSupport {
 	AdminRepository adminRepository;
 
 	@Autowired
-	RefreshTokenRepository refreshTokenRepository;
-
-	@Autowired
 	CategoryRepository categoryRepository;
 
 	@Autowired
@@ -49,7 +45,6 @@ class AdminCategoryIntegrationTest extends IntegrationTestSupport {
 	@AfterEach
 	void tearDown() {
 		categoryRepository.deleteAll();
-		refreshTokenRepository.deleteAll();
 		adminRepository.deleteAll();
 	}
 

@@ -1,35 +1,73 @@
 package io.github.mojunsul.blog.domain.auth.repository;
 
-import java.time.Instant;
-import java.util.Optional;
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.stereotype.Repository;
 
-import io.github.mojunsul.blog.domain.auth.entity.Admin;
-import io.github.mojunsul.blog.domain.auth.entity.RefreshToken;
+@Repository
+public class RefreshTokenRepository {
 
-public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
+	private static final String TOKEN_KEY = "refresh_token:";
+	private static final String ADMIN_KEY = "refresh_token:admin:";
+	private static final Duration TTL = Duration.ofDays(14);
 
-	Optional<RefreshToken> findByTokenHash(String tokenHash);
+	// 키 확인과 used 표시를 한 번에 해야 같은 토큰의 동시 요청 중 하나만 MARKED가 된다
+	private static final DefaultRedisScript<List> MARK_USED = new DefaultRedisScript<>("""
+		if redis.call('EXISTS', KEYS[1]) == 0 then return {'NOT_FOUND'} end
+		local adminId = redis.call('HGET', KEYS[1], 'adminId')
+		if redis.call('HEXISTS', KEYS[1], 'used') == 1 then return {'REUSED', adminId} end
+		redis.call('HSET', KEYS[1], 'used', '1')
+		return {'MARKED', adminId}
+		""", List.class);
 
-	void deleteByTokenHash(String tokenHash);
+	private final StringRedisTemplate redisTemplate;
 
-	void deleteByAdmin(Admin admin);
+	public RefreshTokenRepository(StringRedisTemplate redisTemplate) {
+		this.redisTemplate = redisTemplate;
+	}
 
-	void deleteByExpiresAtLessThanEqual(Instant now);
+	public void save(String tokenHash, Long adminId) {
+		String tokenKey = TOKEN_KEY + tokenHash;
+		String adminKey = ADMIN_KEY + adminId;
+		// 중간에 끊겨 TTL 없는 키가 남지 않게 MULTI/EXEC로 묶는다
+		redisTemplate.execute(new SessionCallback<>() {
+			@Override
+			@SuppressWarnings({"unchecked", "rawtypes"})
+			public Object execute(RedisOperations operations) throws DataAccessException {
+				operations.multi();
+				operations.opsForHash().put(tokenKey, "adminId", String.valueOf(adminId));
+				operations.expire(tokenKey, TTL);
+				operations.opsForSet().add(adminKey, tokenHash);
+				operations.expire(adminKey, TTL);
+				return operations.exec();
+			}
+		});
+	}
 
-	// 조회 후 갱신으로 나누면 동시 요청이 모두 성공할 수 있어 한 문장으로 하나만 성공하게 한다
-	@Modifying(flushAutomatically = true, clearAutomatically = true)
-	@Query("""
-		update RefreshToken t set t.usedAt = :now
-		where t.tokenHash = :tokenHash and t.usedAt is null and t.expiresAt > :now
-		""")
-	int markUsed(
-		@Param("tokenHash")
-		String tokenHash,
-		@Param("now")
-		Instant now);
+	public MarkUsedResult markUsed(String tokenHash) {
+		List<?> result = redisTemplate.execute(MARK_USED, List.of(TOKEN_KEY + tokenHash));
+		MarkUsedResult.Status status = MarkUsedResult.Status.valueOf((String)result.get(0));
+		Long adminId = result.size() > 1 ? Long.valueOf((String)result.get(1)) : null;
+		return new MarkUsedResult(status, adminId);
+	}
+
+	public void deleteByTokenHash(String tokenHash) {
+		redisTemplate.delete(TOKEN_KEY + tokenHash);
+	}
+
+	public void deleteAllByAdminId(Long adminId) {
+		String adminKey = ADMIN_KEY + adminId;
+		Set<String> tokenHashes = redisTemplate.opsForSet().members(adminKey);
+		if (tokenHashes != null) {
+			tokenHashes.forEach(hash -> redisTemplate.delete(TOKEN_KEY + hash));
+		}
+		redisTemplate.delete(adminKey);
+	}
 }
