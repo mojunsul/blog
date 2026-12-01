@@ -263,4 +263,5 @@
   - Redis 연결 실패·지연(`timeout: 2s`)은 인증 API만 `500` `INTERNAL_ERROR`, Actuator Redis 헬스 포함 (10-6, 8-3)
   - 백엔드 캐시는 두지 않음: 공개 조회는 프론트 캐시가 맡는다 (1장)
   - 인프라: 운영 compose `redis` 서비스(비밀번호 `REDIS_PASSWORD`, AOF + `redis-data` 볼륨, 백업 제외), backend `REDIS_HOST`·`REDIS_PASSWORD`, Secret 추가와 필수 Secret 여덟 개, 로컬 compose에 비밀번호 없는 Redis (12-1, 12-2, 12-6, 12-7, 3장, 4장)
-  - 테스트: Testcontainers `redis:8`을 `TestContainers`에 추가, `RedisRepositoryTestSupport`(`@DataRedisTest`) (10-6, 5장)
+  - 테스트: Testcontainers `redis:8`을 `TestContainers`에 추가, `RedisRepositoryTestSupport`(`@DataRedisTest`, CLAUDE.md·13장 테스트 원칙에도 추가) (10-6, 5장)
+  - 13장 M6 행에서 Redis 캐시 제거, 12-2 redis AOF 확인 수단(`CONFIG GET appendonly`, `/data/appendonlydir`) 추가

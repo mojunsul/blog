@@ -165,4 +165,4 @@
 - 테스트는 Testcontainers `redis:8`(`GenericContainer`, 포트 6379)을 PostgreSQL과 같이 `TestContainers`에 두고 모든 테스트가 공유한다.
   - Repository: `RedisRepositoryTestSupport`(`@DataRedisTest` + Redis 컨테이너 + `@ActiveProfiles("test")`, 의존성 `spring-boot-starter-data-redis-test`). `@DataRedisTest`는 직접 만든 `@Repository` 클래스를 올리지 않으므로 테스트가 `@Import(RefreshTokenRepository.class)`한다. `save`의 두 키와 TTL(`getExpire`가 1209000초 초과, 1209600초 이하), `markUsed`의 세 결과, 같은 토큰을 두 번 `markUsed`하면 `MARKED` → `REUSED`, `deleteAllByAdminId`가 다른 관리자의 키를 지우지 않음을 확인한다. 각 테스트 전에 `flushDb`.
   - Service(Mockito): 재발급의 다섯 갈래(빈 값, `MARKED`+관리자 있음·없음, `REUSED`, `NOT_FOUND`).
-  - 통합(`IntegrationTestSupport`, Redis 등록 추가): 로그인하면 `refresh_token:{64자 해시}` 키만 생기고 원문 키는 없다, 재발급 회전, 재사용하면 그 관리자의 키가 모두 지워진다, 로그아웃하면 키가 지워진다. 이전 `noRollbackFor` 통합 테스트는 이유가 없어져 지운다.
+  - 통합(`IntegrationTestSupport`, Redis 등록 추가): 로그인하면 `refresh_token:{64자 소문자 16진수}` 하나와 `refresh_token:admin:{adminId}` 하나만 생기고 원문이 든 키는 없다, 재발급 회전, 재사용하면 그 관리자의 키가 모두 지워진다, 로그아웃하면 키가 지워진다. 이전 `noRollbackFor` 통합 테스트는 이유가 없어져 지운다.

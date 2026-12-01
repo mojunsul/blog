@@ -22,6 +22,7 @@
     - 비밀번호: `environment`에 `REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}`를 두고 `command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]`로 같은 값을 쓴다. `REDISCLI_AUTH`는 `redis-cli`가 읽는 변수라 healthcheck가 비밀번호를 인자로 받지 않는다. compose 네트워크 안이지만 PostgreSQL처럼 비밀번호를 둔다 (umami 등 같은 네트워크의 다른 컨테이너가 접속하지 못하게).
     - healthcheck: `["CMD-SHELL", "redis-cli ping | grep -q PONG"]`(인증이 틀리면 `NOAUTH` 오류를 출력하고도 종료 코드가 0이라 출력을 본다), `interval: 5s`, `timeout: 3s`, `retries: 10`(postgres와 같다).
     - 영속화: AOF(`--appendonly yes`, 기본 `appendfsync everysec`) + named volume `redis-data:/data`. 재시작·배포마다 관리자가 다시 로그인하지 않게 한다. 12-5 백업에는 넣지 않는다: 잃어도 다시 로그인하면 되고, 최대 1초분의 쓰기 손실도 같다.
+      - 확인: `docker compose -f infra/docker-compose.prod.yml exec redis redis-cli CONFIG GET appendonly`가 `yes`이고 `exec redis ls /data/appendonlydir`가 성공한다 (`restart`로는 기본 RDB 스냅샷과 컨테이너의 `/data`가 남아 AOF를 확인할 수 없다). 볼륨 영속은 로그인 뒤 `down` → `up -d`(`-v` 없이) 해도 재발급이 성공하는지로 본다.
 - PostgreSQL 데이터는 named volume으로 영속화
 - 비밀값은 서버의 `infra/.env`에만 둔다. 원본은 GitHub Secrets이고, 자동 배포부터는 deploy가 매번 `.env`를 다시 쓴다 (12-6 '`.env` 동기화')
   - `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `REDIS_PASSWORD`(12-2 redis, `openssl rand -hex 32`. 16진수라 `command`의 셸 인용에 걸리는 문자가 없다), `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`(12-8), 그리고 비밀값은 아니지만 도메인이 든 `SITE_URL`(`https://blog.도메인`, 로컬에서 운영 compose를 띄울 때는 `https://localhost`)과 설치마다 다른 `UMAMI_WEBSITE_ID`(12-8) (Object Storage는 인스턴스 주체로 인증해 키가 없다, 12-5)
