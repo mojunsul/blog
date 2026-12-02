@@ -94,6 +94,7 @@ frontend/src/
     - 비교는 순수 함수 `isValidRevalidateSecret(received: string | null, expected: string | undefined): boolean`(`lib/revalidate.ts`)이 한다. `expected`가 없거나 빈 값이면 `received`와 상관없이 `false`, `received`가 `null`이면 `false`, 그 외는 두 값의 SHA-256 digest를 `crypto.timingSafeEqual`로 비교한다 (길이가 달라도 같은 길이로 비교해 시간 차로 값을 추측하지 못하게). 단위 테스트: 같음 `true`, 다름·길이 다름·`null`·`expected` 없음·둘 다 빈 값 `false`.
     - 외부(Nginx)에서는 이 경로에 닿지 않는다 (12-4 `/internal/` 차단). 백엔드는 compose 네트워크의 `http://frontend:3000`으로 부른다.
   - `REVALIDATE_SECRET`은 `API_INTERNAL_URL`처럼 실행 시점에 읽는다(빌드에 필요 없다). 로컬에서 없으면 위 표대로 `401`이라 즉시 반영만 빠지고 나머지는 그대로다.
+    - `frontend/.env.example`에 `REVALIDATE_SECRET=`(빈 값)와 "비우면 즉시 반영 요청을 401로 거절한다" 주석을 더한다. 시크릿이라 값은 커밋하지 않고, 화면 확인 때만 `.env.local`에 채운다. 운영 값은 compose가 `infra/.env`에서 받는다(12-2).
   - 갱신 호출이 실패하면(프론트가 내려가 있음 등) 아래 60초 갱신으로 돌아간다. 그래서 `cacheLife({ revalidate: 60 })`는 그대로 둔다 (관리자 API를 거치지 않는 변경도 이것으로 반영된다).
   - 화면 확인 (#159 완료 조건. 캐시는 `next dev`에서 다르게 동작하므로 `npm run build && npm start`로 띄운다. frontend `.env.local`과 backend(`local` 프로필 `bootRun`) 환경변수에 같은 `REVALIDATE_SECRET`을 주고 backend에는 `REVALIDATE_URL=http://localhost:3000/internal/revalidate`도 준다. 각 단계는 먼저 공개 페이지를 한 번 열어 캐시를 채운 뒤, 60초가 지나기 전에 확인한다)
     1. 관리자 화면에서 PUBLISHED 글 작성 → 새로고침 한 번에 `/`, 그 카테고리·태그 페이지, `/sitemap.xml`, `/rss.xml`에 새 글이 보인다

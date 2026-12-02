@@ -270,3 +270,4 @@
   - 트리거를 Server Action이 아니라 백엔드에 둠: `access_token`이 `Path=/api`라 프론트 서버가 관리자를 인증할 수 없다 (11장 '렌더링 전략')
   - 프론트: 데이터 함수 다섯 개에 캐시 태그 `public-data` 하나, Route Handler가 시크릿 검사(`isValidRevalidateSecret`, SHA-256 + `timingSafeEqual`) 뒤 `revalidateTag(…, { expire: 0 })`. `cacheLife({ revalidate: 60 })`는 대비책으로 유지. 관리자 글 목록·카테고리 안내 문구 변경 (11장)
   - 인프라: `REVALIDATE_SECRET`(backend·frontend 공용, compose 필수, Secret 추가와 필수 Secret 아홉 개), backend `REVALIDATE_URL`, Nginx `location ^~ /internal/`은 `404` (12-2, 12-4, 12-6, 12-7, 3장)
+  - `frontend/.env.example`에 `REVALIDATE_SECRET=`(빈 값, 비우면 `401`) 추가, 12-4 확인 방법의 `infra/.env` 채울 값에 `REVALIDATE_SECRET`·`REDIS_PASSWORD` 명시, 12-7의 `REVALIDATE_SECRET`이 운영 compose에서는 필수임을 명시 (11장 '렌더링 전략', 12-4, 12-7)
