@@ -24,6 +24,9 @@ blog:
     username: ${ADMIN_USERNAME:}
     password: ${ADMIN_PASSWORD:}
     required: false   # 운영은 application-prod.yaml에서 true
+  revalidate:
+    url: ${REVALIDATE_URL:}
+    secret: ${REVALIDATE_SECRET:}
   auth:
     jwt-secret: ${JWT_SECRET:}
     jwt-secret-required: false   # 운영은 application-prod.yaml에서 true

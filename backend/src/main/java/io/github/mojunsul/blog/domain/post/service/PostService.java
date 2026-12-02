@@ -11,6 +11,7 @@ import java.util.stream.Stream;
 import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -39,6 +40,7 @@ import io.github.mojunsul.blog.domain.tag.repository.TagRepository;
 import io.github.mojunsul.blog.global.common.PageResponse;
 import io.github.mojunsul.blog.global.exception.BusinessException;
 import io.github.mojunsul.blog.global.exception.ErrorCode;
+import io.github.mojunsul.blog.global.revalidate.PublicContentChangedEvent;
 import lombok.RequiredArgsConstructor;
 
 @Service
@@ -56,6 +58,7 @@ public class PostService {
 	private final TagRepository tagRepository;
 	private final PostTagRepository postTagRepository;
 	private final Clock clock;
+	private final ApplicationEventPublisher eventPublisher;
 
 	@Transactional(readOnly = true)
 	public PageResponse<PostSummaryResponse> getPublishedPosts(PostSearchRequest request) {
@@ -115,6 +118,7 @@ public class PostService {
 		}
 		linkTags(post, request.tags());
 		log.info("Post created: id={}, slug={}", post.getId(), post.getSlug());
+		eventPublisher.publishEvent(new PublicContentChangedEvent());
 		return PostCreateResponse.from(post);
 	}
 
@@ -138,6 +142,7 @@ public class PostService {
 		postTagRepository.deleteAllByPostId(id);
 		linkTags(post, request.tags());
 		log.info("Post updated: id={}, slug={}", id, post.getSlug());
+		eventPublisher.publishEvent(new PublicContentChangedEvent());
 		return AdminPostDetailResponse.from(post, findTagNames(id));
 	}
 
@@ -147,6 +152,7 @@ public class PostService {
 			throw new BusinessException(ErrorCode.POST_NOT_FOUND);
 		}
 		log.info("Post deleted: id={}", id);
+		eventPublisher.publishEvent(new PublicContentChangedEvent());
 	}
 
 	private void linkTags(Post post, List<String> names) {
