@@ -15,7 +15,7 @@ export default function AdminPostsPage({ searchParams }: PageProps<"/admin/posts
         </Link>
       </div>
       <p className="mb-6 text-sm text-zinc-500">
-        저장·삭제한 내용은 1분이 지난 뒤 공개 페이지를 열면 갱신되며, 한 번 더 새로고침해야 보일 수 있습니다.
+        저장·삭제한 내용은 공개 페이지에 바로 반영됩니다. 바로 보이지 않으면 1분 뒤 두 번 새로고침해 주세요.
       </p>
       <Suspense fallback={<p>불러오는 중...</p>}>
         <AdminPosts searchParams={searchParams} />
