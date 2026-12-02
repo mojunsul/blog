@@ -49,6 +49,7 @@ services:
       API_INTERNAL_URL: http://backend:8080
       SITE_URL: ${SITE_URL:?SITE_URL is required}
       UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:?REVALIDATE_SECRET is required}
     depends_on:
       backend:
         condition: service_healthy
@@ -67,6 +68,8 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      REVALIDATE_URL: http://frontend:3000/internal/revalidate
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:?REVALIDATE_SECRET is required}
     depends_on:
       postgres:
         condition: service_healthy
