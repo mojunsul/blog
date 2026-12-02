@@ -6,12 +6,13 @@
 backend/src/main/java/io/github/mojunsul/blog/
 ├ BlogApplication.java
 ├ global/
-│  ├ config/          # QuerydslConfig, JpaAuditingConfig, OpenApiConfig, ClockConfig, PasswordEncoderConfig, AdminProperties, AuthProperties
+│  ├ config/          # QuerydslConfig, JpaAuditingConfig, OpenApiConfig, ClockConfig, PasswordEncoderConfig, AdminProperties, AuthProperties, RevalidateProperties
 │  ├ security/        # SecurityConfig, JwtProvider, JwtAuthenticationFilter, CookieUtil,
 │  │                  # ProblemDetailAuthenticationEntryPoint, ProblemDetailAccessDeniedHandler, ProblemDetailRequestRejectedHandler
 │  ├ exception/       # ErrorCode, BusinessException, GlobalExceptionHandler, ProblemDetailFactory, ProblemDetailResponseWriter
 │  ├ init/            # AdminInitializer, LocalDataInitializer (ApplicationRunner)
 │  ├ logging/         # RequestIdFilter
+│  ├ revalidate/      # PublicContentChangedEvent, FrontendCacheRevalidator ('공개 페이지 캐시 갱신')
 │  └ common/          # BaseTimeEntity, PageResponse, ImageUrls(업로드 이미지 주소 형식, 8-4)
 └ domain/
    ├ post/
@@ -101,6 +102,21 @@ backend/src/test/java/io/github/mojunsul/blog/
   - `build.gradle`에서 프로필을 지정하지 않는다 (`@ActiveProfiles`와 섞이면 시스템 프로퍼티가 덮어써진다).
   - M2에서 프로필에 따라 동작이 달라지는 Controller 테스트가 생기면 `ControllerTestSupport`를 두고 같은 어노테이션을 붙인다.
 
+**공개 페이지 캐시 갱신 (M6)**
+- 글·카테고리를 바꾸면 커밋 뒤 프론트의 `POST /internal/revalidate`를 불러 공개 페이지 데이터 캐시를 바로 만료시킨다. 프론트 쪽 동작·이유와 응답은 11장 '렌더링 전략'의 '즉시 반영'.
+- 발행: `PostService`의 `create`·`update`·`delete`와 `CategoryService`의 `create`·`update`·`delete`가 성공 경로 끝에서 `ApplicationEventPublisher.publishEvent(new PublicContentChangedEvent())`를 부른다 (`global/revalidate`, 필드 없는 record). 예외로 끝나는 경로(`404`, slug 중복 등)는 발행하지 않는다. DRAFT 글의 변경처럼 공개 화면이 바뀌지 않는 경우도 가리지 않고 발행한다 (가려내는 규칙보다 한 번 더 부르는 비용이 작다). 조회수 증가(8-2)는 발행하지 않는다 (60초 갱신으로 충분하다).
+- 처리: `FrontendCacheRevalidator`(`@Component`)의 `@TransactionalEventListener`(기본 `AFTER_COMMIT`) 메서드가 받는다.
+  - 커밋 뒤에 부르는 이유: 커밋 전에 부르면 프론트가 바뀌기 전 데이터를 다시 캐시할 수 있다. 롤백되면 부르지 않는다.
+  - 요청: `RestClient`로 `blog.revalidate.url`에 `POST`, 헤더 `X-Revalidate-Secret: {blog.revalidate.secret}`, 본문 없음. 연결 타임아웃 1초, 읽기 타임아웃 2초(`SimpleClientHttpRequestFactory`).
+  - 동기로 부른다 (`@Async` 없음): 관리자 API 응답이 갱신 뒤에 나가, 관리자가 저장 직후 공개 페이지를 열면 이미 반영되어 있다. 프론트가 내려가 있으면 관리자 응답이 타임아웃만큼(최대 3초) 늦어진다.
+  - 실패(`RestClientException`: 연결 실패·타임아웃·2xx가 아닌 응답)는 잡아서 `WARN` 한 줄(예외 메시지, 시크릿 제외)만 남기고 던지지 않는다. 커밋 뒤 리스너의 예외는 호출한 요청으로 전파되어, 이미 저장된 변경이 `500`으로 보이게 된다. 재시도하지 않는다: 프론트의 60초 갱신(11장 '렌더링 전략')이 대신한다.
+  - `url`·`secret` 중 하나라도 비어 있으면 요청하지 않는다 (local·test 기본값, 아래 설정). 로그도 남기지 않는다.
+- 설정: `@ConfigurationProperties` record `global/config/RevalidateProperties`(`blog.revalidate`: `url`, `secret`). `application.yaml`에 `url: ${REVALIDATE_URL:}`, `secret: ${REVALIDATE_SECRET:}`. 프로필별 파일에는 두지 않는다: 운영은 compose가 두 값을 주고 비면 compose가 실행 전에 실패한다(12-2). 그래서 `AdminProperties`처럼 `required` 검사를 두지 않는다.
+- 테스트
+  - `FrontendCacheRevalidator` 단위 테스트(스프링 없음): `MockRestServiceServer.bindTo(RestClient.Builder)`로 묶은 빌더를 받는 생성자를 쓴다 (운영 생성자는 타임아웃을 단 빌더를 넘긴다). `POST`·URL·헤더 값으로 한 번 요청한다, `url`이나 `secret`이 비면 요청하지 않는다, `500` 응답과 연결 실패(`withException(new IOException())`)에도 예외를 던지지 않는다.
+  - Service 테스트(`PostServiceTest`·`CategoryServiceTest`, `@Mock ApplicationEventPublisher`): 위 여섯 메서드의 성공 테스트는 `PublicContentChangedEvent` 발행 한 번, 예외 테스트는 발행 없음을 확인한다.
+  - 커밋 뒤에만 부르는 것은 Spring의 `@TransactionalEventListener` 동작이라 따로 테스트하지 않는다.
+
 **로깅**
 - 예외 로그는 `GlobalExceptionHandler` 한 곳에서만 남긴다. 요청 종류(GET·POST)와 무관하다.
   - 5xx(처리되지 않은 예외): `ERROR` + 스택 트레이스
@@ -110,6 +126,7 @@ backend/src/test/java/io/github/mojunsul/blog/
 - 정상 흐름에서는 조회 로그를 남기지 않는다 (요청 기록은 Nginx 접근 로그가 담당). 서비스에서는 관리자 행위(로그인 성공·실패, 글·카테고리 생성·수정·삭제, 이미지 업로드(M6))와 보안 이벤트(Refresh 토큰 재사용 감지)만 `INFO`/`WARN`으로 남긴다 (M2).
   - 카테고리 생성·수정·삭제는 `CategoryService`가 성공한 뒤 `INFO`로 `id`(생성·수정은 `slug`도)만 남긴다. `name`은 로그에 넣지 않는다 (8-4).
   - 글 생성·수정·삭제는 `PostService`가 같은 방식으로 남긴다 (`id`, 생성·수정은 `slug`도). `title`은 로그에 넣지 않는다 (8-4).
+  - 공개 페이지 캐시 갱신 실패는 `FrontendCacheRevalidator`가 `WARN`으로 남긴다 ('공개 페이지 캐시 갱신'). 요청 예외가 아니라 `GlobalExceptionHandler`를 거치지 않는다.
   - 재사용 감지는 `AuthService`가 `WARN`으로 남긴다(`adminId`만, 10-6). 이어서 던지는 `INVALID_REFRESH_TOKEN`의 `GlobalExceptionHandler` `WARN`과 별개이고, 재사용이 아닌 재발급 실패는 후자만 남는다.
   - 로그인 성공은 `AuthService`가 `INFO`로 username만 남긴다. 로그인 실패는 `BusinessException(INVALID_CREDENTIALS)`라 `GlobalExceptionHandler`의 `WARN`(`code`, 요청 경로)이 그 기록이고, 서비스에서 따로 남기지 않는다 (같은 실패가 두 번 기록되지 않게). 실패 로그에 입력된 username을 넣지 않는다: 비밀번호를 username 칸에 잘못 입력하면 그대로 로그에 남고, 줄바꿈이 든 값으로 로그 줄을 위조할 수 있다. 누가 시도했는지는 `requestId`로 Nginx 접근 로그(IP)와 연결해 본다.
 - **요청 추적 ID**: `RequestIdFilter`가 모든 요청에 ID를 정해 MDC(`requestId`)에 넣고, 응답 헤더 `X-Request-Id`로 돌려준다. 로그 패턴에 `requestId`를 출력해 한 요청의 로그를 묶어 본다.

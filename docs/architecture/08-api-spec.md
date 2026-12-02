@@ -401,7 +401,7 @@ GET /api/v1/admin/posts?page=0&size=10&status=DRAFT
   - 수정의 flush에서 `ObjectOptimisticLockingFailureException`(UPDATE가 0행: `findWithCategoryById` 뒤 flush 전에 다른 요청이 그 글을 지움)이 나오면 `404` (`POST_NOT_FOUND`)로 바꾼다.
   - 수정은 글을 `PostRepository.findWithCategoryById`(단건 조회와 같은 메서드)로 읽는다. 응답이 `category`를 쓰므로 카테고리가 바뀌지 않는 경우에도 추가 쿼리가 나가지 않는다.
 - **관리자 행위 로그** (5장): 성공한 뒤에만 `PostService`가 `INFO`로 남긴다. 작성·수정은 `id`와 `slug`, 삭제는 `id`만 넣는다. `title`은 사용자 입력이라 줄바꿈 등으로 로그 줄을 위조할 수 있어 넣지 않는다 (카테고리 `name`과 같다). slug는 패턴 검증을 통과한 값이다. 실패(`404`·`409`)는 `GlobalExceptionHandler`의 `WARN`이 기록이다.
-- 공개 API(`/api/v1/posts`)는 변경 즉시 바뀐 DB 값을 돌려준다. 공개 페이지 반영 지연(프론트 데이터 캐시의 stale-while-revalidate, 상한 없음)과 관리자 화면의 안내는 11장 '렌더링 전략'·'관리자 글 목록'.
+- 공개 API(`/api/v1/posts`)는 변경 즉시 바뀐 DB 값을 돌려준다. 생성·수정·삭제가 커밋되면 백엔드가 프론트 데이터 캐시를 바로 만료시킨다 (5장 '공개 페이지 캐시 갱신'). 갱신 호출이 실패했을 때의 반영 지연과 관리자 화면의 안내는 11장 '렌더링 전략'·'관리자 글 목록'.
 
 #### POST `/api/v1/admin/categories`
 요청 (`CategoryRequest` record, `@Valid @RequestBody`)
@@ -455,7 +455,7 @@ Location: /api/v1/admin/categories/1
   - 벌크 삭제는 영속성 컨텍스트를 거치지 않으므로, 같은 트랜잭션에서 이미 읽은 `Post`는 옛 `category`를 들고 있다. 삭제 서비스 메서드는 글을 읽지 않고 하나의 문장만 실행하므로 어긋날 곳이 없다. 이 메서드에서 글을 읽는 코드를 추가하지 않는다.
   - `findById` 후 `delete`로 하지 않는 이유: 조회와 삭제 사이에 다른 요청이 먼저 지우면 삭제가 0행이라 Hibernate가 예외를 던지고 `500`이 된다. 지운 행 수로 판정하면 이 경우도 `404`다.
 - **관리자 행위 로그** (5장): 성공한 뒤에만 서비스가 `INFO`로 남긴다. 생성·수정은 `id`와 `slug`, 삭제는 `id`만 넣는다. `name`은 사용자 입력이라 줄바꿈으로 로그 줄을 위조할 수 있어 넣지 않는다(5장 로그인 실패 로그와 같은 이유). slug는 패턴 검증을 통과한 값이다. 실패(`404`·`409`)는 `GlobalExceptionHandler`의 `WARN`이 기록이다.
-- 공개 목록(`GET /api/v1/categories`)은 변경 즉시 바뀐 DB 값을 돌려준다. 공개 페이지 반영 지연과 관리자 화면의 안내는 11장 '렌더링 전략'·'관리자 카테고리'.
+- 공개 목록(`GET /api/v1/categories`)은 변경 즉시 바뀐 DB 값을 돌려준다. 생성·수정·삭제도 글과 같이 프론트 데이터 캐시를 바로 만료시킨다 (5장 '공개 페이지 캐시 갱신'). 갱신 호출이 실패했을 때의 반영 지연과 관리자 화면의 안내는 11장 '렌더링 전략'·'관리자 카테고리'.
 
 #### POST `/api/v1/admin/images`
 관리자가 글 썸네일·본문에 쓸 이미지를 올린다 (M6). 브라우저 → Nginx → backend → OCI Object Storage 버킷 `blog-images`(12-10) 순으로 서버를 거친다.
