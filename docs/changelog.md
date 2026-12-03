@@ -271,3 +271,11 @@
   - 프론트: 데이터 함수 다섯 개에 캐시 태그 `public-data` 하나, Route Handler가 시크릿 검사(`isValidRevalidateSecret`, SHA-256 + `timingSafeEqual`) 뒤 `revalidateTag(…, { expire: 0 })`. `cacheLife({ revalidate: 60 })`는 대비책으로 유지. 관리자 글 목록·카테고리 안내 문구 변경 (11장)
   - 인프라: `REVALIDATE_SECRET`(backend·frontend 공용, compose 필수, Secret 추가와 필수 Secret 아홉 개), backend `REVALIDATE_URL`, Nginx `location ^~ /internal/`은 `404` (12-2, 12-4, 12-6, 12-7, 3장)
   - `frontend/.env.example`에 `REVALIDATE_SECRET=`(빈 값, 비우면 `401`) 추가, 12-4 확인 방법의 `infra/.env` 채울 값에 `REVALIDATE_SECRET`·`REDIS_PASSWORD` 명시, 12-7의 `REVALIDATE_SECRET`이 운영 compose에서는 필수임을 명시 (11장 '렌더링 전략', 12-4, 12-7)
+
+- **v2.51**
+  - 무중단 배포(M6, #160): backend·frontend를 blue·green 두 벌(`x-backend`·`x-frontend` 앵커)로 정의하고, 배포는 쉬는 색에 새 버전을 띄워 nginx 컨테이너 안 `wget`으로 확인한 뒤 전환 파일 `infra/nginx/active/upstream.conf`를 바꾸고 `nginx -t` + `nginx -s reload`로 전환, Nginx 경유 확인 뒤 이전 색 제거 (12-6 '블루·그린 배포'·서버 스크립트 1~9단계)
+  - 실패 처리: 전환 전 실패는 Nginx를 건드리지 않아 요청이 끊기지 않고 새 색만 지움, 전환 후 실패는 전환 파일·Nginx를 이전 색으로 되돌림. #160 이전 컨테이너는 `--remove-orphans`로 정리, 전환 배포와 #160 이전 커밋으로 되돌릴 때의 처리 (12-6)
+  - Nginx: 기본값 blue `set` 뒤 `include /etc/nginx/active/*.conf`, `active/` 디렉터리 마운트, nginx의 backend `depends_on` 제거, `nginx.conf`가 바뀐 배포만 nginx 재생성 (12-4, 12-2)
+  - frontend의 `API_INTERNAL_URL`과 backend의 `REVALIDATE_URL`은 같은 색끼리 연결 (12-2, 3장, 11장)
+  - 마이그레이션 호환 규칙: 한 번에 해도 되는 변경과 두 배포로 나누는 변경(expand–contract), Redis·쿠키·JWT 형식도 이전 버전과 호환 (12-6)
+  - 메모리는 배포 중에만 한 벌씩 더 떠 제한·JVM 옵션을 더하지 않음, 확인 방법(전환 배포·무중단 루프·메모리·전환 전 롤백) (12-6)
