@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 
 import java.util.Optional;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
@@ -23,12 +25,16 @@ import io.github.mojunsul.blog.domain.category.repository.CategoryRepository;
 import io.github.mojunsul.blog.fixture.CategoryFixture;
 import io.github.mojunsul.blog.global.exception.BusinessException;
 import io.github.mojunsul.blog.global.exception.ErrorCode;
+import io.github.mojunsul.blog.global.revalidate.PublicContentChangedEvent;
 
 @ExtendWith(MockitoExtension.class)
 class CategoryServiceTest {
 
 	@Mock
 	CategoryRepository categoryRepository;
+
+	@Mock
+	ApplicationEventPublisher eventPublisher;
 
 	@InjectMocks
 	CategoryService categoryService;
@@ -124,5 +130,72 @@ class CategoryServiceTest {
 
 		// when & then
 		assertThatCode(() -> categoryService.delete(1L)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void 생성에_성공하면_공개_콘텐츠_변경_이벤트를_발행한다() {
+		// given
+		given(categoryRepository.saveAndFlush(any(Category.class))).willAnswer(i -> i.getArgument(0));
+
+		// when
+		categoryService.create("Backend", "backend");
+
+		// then
+		then(eventPublisher).should().publishEvent(new PublicContentChangedEvent());
+	}
+
+	@Test
+	void 생성이_실패하면_이벤트를_발행하지_않는다() {
+		// given
+		given(categoryRepository.saveAndFlush(any(Category.class)))
+			.willThrow(new DataIntegrityViolationException("dup"));
+
+		// when & then
+		assertThatThrownBy(() -> categoryService.create("Backend", "backend")).isInstanceOf(BusinessException.class);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 수정에_성공하면_공개_콘텐츠_변경_이벤트를_발행한다() {
+		// given
+		given(categoryRepository.findById(1L)).willReturn(Optional.of(CategoryFixture.category("old")));
+
+		// when
+		categoryService.update(1L, "Infra", "infra");
+
+		// then
+		then(eventPublisher).should().publishEvent(new PublicContentChangedEvent());
+	}
+
+	@Test
+	void 수정할_카테고리가_없으면_이벤트를_발행하지_않는다() {
+		// given
+		given(categoryRepository.findById(1L)).willReturn(Optional.empty());
+
+		// when & then
+		assertThatThrownBy(() -> categoryService.update(1L, "Infra", "infra")).isInstanceOf(BusinessException.class);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 삭제에_성공하면_공개_콘텐츠_변경_이벤트를_발행한다() {
+		// given
+		given(categoryRepository.deleteByIdReturningCount(1L)).willReturn(1);
+
+		// when
+		categoryService.delete(1L);
+
+		// then
+		then(eventPublisher).should().publishEvent(new PublicContentChangedEvent());
+	}
+
+	@Test
+	void 삭제할_카테고리가_없으면_이벤트를_발행하지_않는다() {
+		// given
+		given(categoryRepository.deleteByIdReturningCount(1L)).willReturn(0);
+
+		// when & then
+		assertThatThrownBy(() -> categoryService.delete(1L)).isInstanceOf(BusinessException.class);
+		then(eventPublisher).shouldHaveNoInteractions();
 	}
 }

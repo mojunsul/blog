@@ -265,3 +265,9 @@
   - 인프라: 운영 compose `redis` 서비스(비밀번호 `REDIS_PASSWORD`, AOF + `redis-data` 볼륨, 백업 제외), backend `REDIS_HOST`·`REDIS_PASSWORD`, Secret 추가와 필수 Secret 여덟 개, 로컬 compose에 비밀번호 없는 Redis (12-1, 12-2, 12-6, 12-7, 3장, 4장)
   - 테스트: Testcontainers `redis:8`을 `TestContainers`에 추가, `RedisRepositoryTestSupport`(`@DataRedisTest`, CLAUDE.md·13장 테스트 원칙에도 추가) (10-6, 5장)
   - 13장 M6 행에서 Redis 캐시 제거, 12-2 redis AOF 확인 수단(`CONFIG GET appendonly`, `/data/appendonlydir`) 추가
+- **v2.50**
+  - 공개 페이지 즉시 반영(on-demand revalidate, M6, #159): 글·카테고리 생성·수정·삭제가 커밋되면 백엔드가 `@TransactionalEventListener`(AFTER_COMMIT)로 프론트 `POST /internal/revalidate`를 동기 호출(`X-Revalidate-Secret`, 연결 1초·읽기 2초), 실패는 `WARN`만 남기고 60초 갱신으로 대신함 (5장 '공개 페이지 캐시 갱신', 8-4)
+  - 트리거를 Server Action이 아니라 백엔드에 둠: `access_token`이 `Path=/api`라 프론트 서버가 관리자를 인증할 수 없다 (11장 '렌더링 전략')
+  - 프론트: 데이터 함수 다섯 개에 캐시 태그 `public-data` 하나, Route Handler가 시크릿 검사(`isValidRevalidateSecret`, SHA-256 + `timingSafeEqual`) 뒤 `revalidateTag(…, { expire: 0 })`. `cacheLife({ revalidate: 60 })`는 대비책으로 유지. 관리자 글 목록·카테고리 안내 문구 변경 (11장)
+  - 인프라: `REVALIDATE_SECRET`(backend·frontend 공용, compose 필수, Secret 추가와 필수 Secret 아홉 개), backend `REVALIDATE_URL`, Nginx `location ^~ /internal/`은 `404` (12-2, 12-4, 12-6, 12-7, 3장)
+  - `frontend/.env.example`에 `REVALIDATE_SECRET=`(빈 값, 비우면 `401`) 추가, 12-4 확인 방법의 `infra/.env` 채울 값에 `REVALIDATE_SECRET`·`REDIS_PASSWORD` 명시, 12-7의 `REVALIDATE_SECRET`이 운영 compose에서는 필수임을 명시 (11장 '렌더링 전략', 12-4, 12-7)

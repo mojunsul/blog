@@ -17,7 +17,8 @@
     - DB 값은 postgres와 같은 식을 쓴다: `DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-blog}`, `POSTGRES_USER: ${POSTGRES_USER:-blog}`, `POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?...}`. `infra/.env`에서 `POSTGRES_DB`·`POSTGRES_USER`를 비워도 두 서비스가 같은 기본값을 받는다 (`env_file`이면 빈 값이 backend에만 그대로 들어가 어긋난다).
     - `REDIS_HOST: redis`, `REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}`(redis 서비스와 같은 식).
     - `JWT_SECRET`·`ADMIN_USERNAME`·`ADMIN_PASSWORD`는 기본값 없이 `${VAR}`. 비면 빈 문자열이 들어가 12-7대로 backend 기동이 멈춘다.
-  - frontend: `API_INTERNAL_URL: http://backend:8080` (11장 'API 주소 처리'), `SITE_URL: ${SITE_URL:?SITE_URL is required}` (11장 'Metadata', 값은 `infra/.env`). 도메인이 들어가 저장소에 두지 않으므로 `.env`에서 받고, 비면 compose가 컨테이너를 만들기 전에 실패한다 (비어 있으면 글 상세가 모두 오류 화면이 된다).
+    - 공개 페이지 캐시 갱신(M6, 5장 '공개 페이지 캐시 갱신'): `REVALIDATE_URL: http://frontend:3000/internal/revalidate`(비밀값 아님, `API_INTERNAL_URL`처럼 직접 적는다), `REVALIDATE_SECRET: ${REVALIDATE_SECRET:?REVALIDATE_SECRET is required}`(frontend와 같은 식). 비면 backend는 요청하지 않아 즉시 반영이 조용히 빠지므로, 기동 검사 대신 compose가 실행 전에 실패하게 한다. frontend가 backend에 `depends_on`하므로 backend에는 frontend `depends_on`을 두지 않는다 (순환. frontend가 뜨기 전의 변경은 호출 실패 `WARN`과 60초 갱신으로 처리된다).
+  - frontend: `API_INTERNAL_URL: http://backend:8080` (11장 'API 주소 처리'), `REVALIDATE_SECRET: ${REVALIDATE_SECRET:?REVALIDATE_SECRET is required}` (11장 '렌더링 전략'의 즉시 반영), `SITE_URL: ${SITE_URL:?SITE_URL is required}` (11장 'Metadata', 값은 `infra/.env`). 도메인이 들어가 저장소에 두지 않으므로 `.env`에서 받고, 비면 compose가 컨테이너를 만들기 전에 실패한다 (비어 있으면 글 상세가 모두 오류 화면이 된다).
   - redis (M6, Refresh 토큰 저장소, 10-6): `redis:8`(메이저 태그, 12-7과 같은 이유), `ports` 없음.
     - 비밀번호: `environment`에 `REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}`를 두고 `command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]`로 같은 값을 쓴다. `REDISCLI_AUTH`는 `redis-cli`가 읽는 변수라 healthcheck가 비밀번호를 인자로 받지 않는다. compose 네트워크 안이지만 PostgreSQL처럼 비밀번호를 둔다 (umami 등 같은 네트워크의 다른 컨테이너가 접속하지 못하게).
     - healthcheck: `["CMD-SHELL", "redis-cli ping | grep -q PONG"]`(인증이 틀리면 `NOAUTH` 오류를 출력하고도 종료 코드가 0이라 출력을 본다), `interval: 5s`, `timeout: 3s`, `retries: 10`(postgres와 같다).
@@ -25,7 +26,7 @@
       - 확인: `docker compose -f infra/docker-compose.prod.yml exec redis redis-cli CONFIG GET appendonly`가 `yes`이고 `exec redis ls /data/appendonlydir`가 성공한다 (`restart`로는 기본 RDB 스냅샷과 컨테이너의 `/data`가 남아 AOF를 확인할 수 없다). 볼륨 영속은 로그인 뒤 `down` → `up -d`(`-v` 없이) 해도 재발급이 성공하는지로 본다.
 - PostgreSQL 데이터는 named volume으로 영속화
 - 비밀값은 서버의 `infra/.env`에만 둔다. 원본은 GitHub Secrets이고, 자동 배포부터는 deploy가 매번 `.env`를 다시 쓴다 (12-6 '`.env` 동기화')
-  - `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `REDIS_PASSWORD`(12-2 redis, `openssl rand -hex 32`. 16진수라 `command`의 셸 인용에 걸리는 문자가 없다), `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`(12-8), 그리고 비밀값은 아니지만 도메인이 든 `SITE_URL`(`https://blog.도메인`, 로컬에서 운영 compose를 띄울 때는 `https://localhost`)과 설치마다 다른 `UMAMI_WEBSITE_ID`(12-8) (Object Storage는 인스턴스 주체로 인증해 키가 없다, 12-5)
+  - `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `REDIS_PASSWORD`(12-2 redis, `openssl rand -hex 32`. 16진수라 `command`의 셸 인용에 걸리는 문자가 없다), `REVALIDATE_SECRET`(backend·frontend 공용, `openssl rand -hex 32`. 바꾸면 deploy가 두 컨테이너를 함께 다시 만든다), `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`(12-8), 그리고 비밀값은 아니지만 도메인이 든 `SITE_URL`(`https://blog.도메인`, 로컬에서 운영 compose를 띄울 때는 `https://localhost`)과 설치마다 다른 `UMAMI_WEBSITE_ID`(12-8) (Object Storage는 인스턴스 주체로 인증해 키가 없다, 12-5)
   - 비밀값이 아닌 `IMAGE_TAG`(비우면 `latest`)도 `infra/.env.example`에 둔다. 로컬은 셸에서 `IMAGE_TAG=local`로 덮어쓴다. 서버 첫 배포(deploy 이슈 전)에는 `infra/.env`에 `IMAGE_TAG=local`을 둔다는 안내(아래 '서버 준비')도 같은 주석에 적는다.
   - `infra/.env.example`의 기본값 안내 주석은 로컬 compose 기준이므로, 운영 compose는 `POSTGRES_PASSWORD`가 필수라는 점을 함께 적는다.
   - `JWT_SECRET`은 `openssl rand -base64 32`로 만든다 (Base64, 디코딩 후 32바이트 이상, 10-6). 바꾸면 발급된 Access 토큰이 모두 무효가 된다.
@@ -128,6 +129,7 @@ nginx 이미지는 `nginx:1-alpine`(12-7과 같은 메이저 태그 원칙). `in
   - `location ~ ^/api/v1/posts/[^/]+/views$` → 같은 `proxy_pass` + `limit_req zone=views ...` (`api` zone을 겹쳐 걸지 않는다). 접두사 location `/api/`에 `^~`가 없어 정규식이 맞으면 정규식 location이 쓰인다. 메서드를 나누지 않는 이유: 이 경로에는 POST 말고 쓸 메서드가 없다.
   - `location = /api/v1/admin/images` → 같은 `proxy_pass` + `/api/`와 같은 `limit_req zone=api ...` + `client_max_body_size 6m;` (8-4 이미지 업로드: 파일 5MB + multipart 경계 여유, Spring `max-request-size`와 같은 값). 서버 전체 값을 올리지 않는 이유: 다른 API는 2MB로 충분하고, 큰 본문을 받는 곳을 인증이 필요한 한 경로로 좁힌다. `client_max_body_size`는 `proxy_set_header`와 달리 location에 두어도 `server` 블록의 다른 값을 끊지 않는다.
   - `location = /stats/script.js`, `location = /stats/api/send` → Umami (`set $umami umami:3000;`, 12-8)
+  - `location ^~ /internal/` → `return 404;`. 프론트의 캐시 갱신 Route Handler(11장 '렌더링 전략')는 backend만 compose 네트워크로 부르므로 외부에 열지 않는다. 시크릿이 있어도 바깥에서 닿을 이유가 없는 경로라 막는다. `^~`라 정규식 location이 끼어들지 않는다.
   - `location /` → `proxy_pass http://$frontend;` + `proxy_buffering off;`. Nginx가 응답을 버퍼링하면 Next의 `Suspense` 스트리밍(11장 '렌더링 전략')이 끝날 때까지 묶여 나간다. Next 문서는 `next.config`에서 `X-Accel-Buffering: no` 헤더를 붙이는 방법도 들지만, 프록시 동작이라 Nginx 설정에 둔다.
   - `/actuator`, `/swagger-ui`, `/v3/api-docs`는 따로 막지 않는다. `/api/`로 시작하지 않아 `location /`(frontend)로 가고 Next의 404가 나간다 (3장).
   - 프록시 헤더는 `server` 블록에 한 번 둔다: `Host $host`, `X-Real-IP $remote_addr`, `X-Forwarded-For $proxy_add_x_forwarded_for`, `X-Forwarded-Proto $scheme`, `X-Request-Id $request_id`(클라이언트가 보낸 값을 덮어씀. 32자 16진수라 백엔드 형식 검사(5장 '로깅')를 통과한다). `proxy_hide_header X-Powered-By;`(Next가 붙이는 프레임워크 정보)도 같이 둔다.
@@ -137,14 +139,14 @@ nginx 이미지는 `nginx:1-alpine`(12-7과 같은 메이저 태그 원칙). `in
 - 429 응답 본문은 Nginx 기본 HTML이다. 프론트는 ProblemDetail이 아닌 응답을 `code: null`로 바꾸고(11장 '에러 처리'), 로그인 화면(11장 '관리자 인증')과 관리자 화면은 이미 429를 각 화면 결과 표의 "그 외" 행 문구로 보여 주므로 프론트를 바꾸지 않는다. 429 전용 문구는 관리자 1명이 겪을 일이 드물어 두지 않는다.
 
 **확인 방법** (로컬, 이슈 완료 조건. HTTPS(12-3) 추가 후에는 12-3 '로컬에서 운영 compose 띄우기'를 먼저 한다)
-- 실행: `infra/.env`에 12-7의 backend 환경변수(`JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, DB 계정)와 frontend의 `SITE_URL`, Umami 필수 값 두 개(12-8 '환경변수')를 채우고 `IMAGE_TAG=local docker compose -f infra/docker-compose.prod.yml up -d --build`. 조회 명령(`ps`·`logs`)은 파일 없이 `-p blog-prod`로 하고, 컨테이너를 만드는 명령(`up` 등)은 `-p`만으로는 파일을 찾지 못해 위와 같이 `IMAGE_TAG=local`과 `-f infra/docker-compose.prod.yml`을 붙인다. `docker compose -p blog-prod ps`에서 backend가 `healthy`이고 nginx만 `0.0.0.0:80->80/tcp`·`0.0.0.0:443->443/tcp`를 가진다.
+- 실행: `infra/.env`에 12-7의 backend 환경변수(`JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, DB 계정, `REDIS_PASSWORD`), backend·frontend 공용 `REVALIDATE_SECRET`(`openssl rand -hex 32`, 12-2)과 frontend의 `SITE_URL`, Umami 필수 값 두 개(12-8 '환경변수')를 채우고 `IMAGE_TAG=local docker compose -f infra/docker-compose.prod.yml up -d --build`. 조회 명령(`ps`·`logs`)은 파일 없이 `-p blog-prod`로 하고, 컨테이너를 만드는 명령(`up` 등)은 `-p`만으로는 파일을 찾지 못해 위와 같이 `IMAGE_TAG=local`과 `-f infra/docker-compose.prod.yml`을 붙인다. `docker compose -p blog-prod ps`에서 backend가 `healthy`이고 nginx만 `0.0.0.0:80->80/tcp`·`0.0.0.0:443->443/tcp`를 가진다.
 - 로그인: prod 설정 그대로(`Secure` 쿠키) 확인한다. Chromium 계열 브라우저(Chrome·Edge)는 `http://localhost`를 보안 컨텍스트로 보아 `Secure` 쿠키를 HTTP에서도 저장·전송한다 (설계 때 Chromium으로 확인). 그래서 `blog.auth.secure-cookie`를 끄는 로컬용 덮어쓰기를 두지 않는다. Safari 등 다른 브라우저로는 확인하지 않는다.
 - 브라우저에서 관리자 로그인 → 글 작성(`PUBLISHED`) → 글 목록·상세(`/`, `/posts/{slug}`) 순으로 확인한다. 운영 DB에는 시드가 없어 처음에는 목록이 비어 있다.
 - 필수 비밀번호: `infra/.env`의 `POSTGRES_PASSWORD`를 비우고 `docker compose -f infra/docker-compose.prod.yml config`가 `POSTGRES_PASSWORD is required`로 실패한다.
 - 재생성 후 연결: `IMAGE_TAG=local docker compose -f infra/docker-compose.prod.yml up -d --force-recreate --no-deps backend frontend` 뒤 backend가 `healthy`가 되면 `curl -s -o /dev/null -w '%{http_code}\n' http://localhost/`와 `/api/v1/posts`가 `502`가 아니라 `200`이다 (nginx는 그대로 둔 채).
 - 600KB 본문: 관리자 화면 콘솔에서 `content`를 `"가" + "\u0001".repeat(99999)`(JSON에서 약 600KB, 8-4)로 `POST /api/v1/admin/posts`를 `X-XSRF-TOKEN`과 함께 보내 `201`. 확인한 글은 삭제한다.
 - 이미지 업로드 본문 크기: `head -c 3000000 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/octet-stream' --data-binary @- http://localhost/api/v1/admin/images`가 `403`(CSRF 없음: 10장대로 CSRF 필터가 인가보다 먼저다. location이 빠져 서버 블록 2m이 걸리면 `413`. 폼 형식이면 Tomcat이 본문을 파라미터로 읽으므로 `Content-Type`을 바꾼다), `head -c 7000000`(7MB)은 `413`(Nginx 6m), 같은 3MB를 `/api/v1/admin/posts`로 보내면 `413`(서버 블록 2m).
-- 비노출: `curl -i http://localhost/actuator/health`·`/swagger-ui/index.html`·`/v3/api-docs`가 Spring 응답(JSON)이 아니라 Next 404. `nc -z localhost 5432`·`8080`·`3000`이 실패한다 (로컬 개발용 PostgreSQL·`bootRun`·`npm run dev`를 끈 상태에서).
+- 비노출: `curl -i http://localhost/actuator/health`·`/swagger-ui/index.html`·`/v3/api-docs`가 Spring 응답(JSON)이 아니라 Next 404. `curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "X-Revalidate-Secret: $(grep ^REVALIDATE_SECRET= infra/.env | cut -d= -f2)" http://localhost/internal/revalidate`가 `404`(Nginx, 맞는 시크릿이어도)이고, 같은 요청을 `docker compose -f infra/docker-compose.prod.yml exec backend curl ... http://frontend:3000/internal/revalidate`로 보내면 `204`다. `nc -z localhost 5432`·`8080`·`3000`이 실패한다 (로컬 개발용 PostgreSQL·`bootRun`·`npm run dev`를 끈 상태에서).
 - rate limit: `for i in $(seq 10); do curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost/api/v1/auth/login; done`에서 앞 6회는 `403`(CSRF 없음), 이후 `429`.
   - 조회수: `for i in $(seq 15); do curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost/api/v1/posts/nope/views; done`에서 앞 11회는 `404`(없는 글, CSRF 없이 통과), 이후 `429`. 그동안 `GET /api/v1/posts`는 `429`가 아니다 (zone이 따로다).
 - 헤더: `curl -sI http://localhost/`에 `X-Content-Type-Options`·`X-Frame-Options`가 있고 `Server: nginx`(버전 없음), `X-Powered-By`가 없다.
@@ -253,13 +255,13 @@ main 머지 (deploy.yml)
   | `DEPLOY_HOST` | 예약 공인 IP |
   | `DEPLOY_SSH_KEY` | 배포 전용 ed25519 개인 키 (공개 키는 서버 `ubuntu`의 `authorized_keys`, 비밀번호 없음) |
   | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 <IP>` 결과 (호스트 키 고정, `StrictHostKeyChecking`을 끄지 않는다) |
-  | `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SITE_URL`, `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`, `UMAMI_WEBSITE_ID` | 서버 `.env` 값 (12-2). `UMAMI_WEBSITE_ID`는 Umami 설치 뒤 등록한다(12-8 '설치', 그 전에는 빈 값이 들어간다). `REDIS_PASSWORD`(#158)·`UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET`도 아래 `SITE_URL`과 같은 이유로 이 값을 쓰는 변경이 머지되기 전에 등록한다. `SITE_URL`은 이 값을 쓰는 변경이 main에 머지되기 전에 등록한다 (등록 전에 머지하면 아래 '필수 Secret 검사'에서 배포가 멈춘다) |
+  | `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `REVALIDATE_SECRET`, `SITE_URL`, `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET`, `UMAMI_WEBSITE_ID` | 서버 `.env` 값 (12-2). `UMAMI_WEBSITE_ID`는 Umami 설치 뒤 등록한다(12-8 '설치', 그 전에는 빈 값이 들어간다). `REDIS_PASSWORD`(#158)·`REVALIDATE_SECRET`(#159)·`UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET`도 아래 `SITE_URL`과 같은 이유로 이 값을 쓰는 변경이 머지되기 전에 등록한다. `SITE_URL`은 이 값을 쓰는 변경이 main에 머지되기 전에 등록한다 (등록 전에 머지하면 아래 '필수 Secret 검사'에서 배포가 멈춘다) |
 - GitHub 러너의 IP는 고정되지 않으므로 22 포트는 `0.0.0.0/0`에 연다 (12-2 '서버 준비'). 비밀번호 로그인은 OCI Ubuntu 이미지 기본값대로 꺼져 있어 키로만 들어온다.
 
 **`.env` 동기화**: 원본은 GitHub Secrets 하나다. 배포마다 워크플로가 Secrets로 `.env` 내용을 만들어 서버로 보내고, 서버의 `.env`를 손으로 고치지 않는다 (고쳐도 다음 배포에서 덮어써진다). `POSTGRES_DB`·`POSTGRES_USER`는 compose 기본값(`blog`)을 쓰므로 보내지 않는다.
 - 값은 run 스텝의 `env:`로 받아 `printf 'POSTGRES_PASSWORD=%s\n...' "$POSTGRES_PASSWORD" ...`로 만들고 ssh 표준 입력으로 보낸다 (`umask 077; cat > ~/blog/infra/.env.next`). 명령 인자·`echo`·`set -x`로 다루지 않아 로그에 남지 않는다 (Actions의 시크릿 마스킹은 보조 수단). Actions는 스텝 로그 머리에 `env:` 목록과 액션의 `with:` 입력(예: `docker/login-action`의 `password`)을 `이름: ***`으로 출력하는데, 값이 출력된 것이 아니라 마스킹된 입력 목록이므로 허용한다 (아래 '확인 방법'의 로그 기준).
 
-**필수 Secret 검사**: '서버 배포' 스텝의 run 첫머리에서, 같은 스텝 `env:`로 받은 값 중 `UMAMI_WEBSITE_ID`(빈 값이 정상, 12-8)를 뺀 나머지(위 표의 `DEPLOY_*` 세 개와 `.env` 값 여덟 개)가 비었는지 본다. 빈 값마다 `::error::Secret <이름>이 등록되지 않았다` 한 줄(이름만, 값은 다루지 않는다)을 출력하고, 하나라도 있으면 서버에 접속하기 전에 종료 코드 1로 끝낸다 → 서버는 바뀌지 않고 워크플로 실패 메일이 간다 (6단계와 같다).
+**필수 Secret 검사**: '서버 배포' 스텝의 run 첫머리에서, 같은 스텝 `env:`로 받은 값 중 `UMAMI_WEBSITE_ID`(빈 값이 정상, 12-8)를 뺀 나머지(위 표의 `DEPLOY_*` 세 개와 `.env` 값 아홉 개)가 비었는지 본다. 빈 값마다 `::error::Secret <이름>이 등록되지 않았다` 한 줄(이름만, 값은 다루지 않는다)을 출력하고, 하나라도 있으면 서버에 접속하기 전에 종료 코드 1로 끝낸다 → 서버는 바뀌지 않고 워크플로 실패 메일이 간다 (6단계와 같다).
 - 이유: 등록하지 않은 Secret은 빈 문자열로 `.env`에 들어가고, compose의 `${VAR:?...}`는 빈 값도 오류로 보아 compose 파일 전체의 변수 보간이 실패한다. 그러면 Umami 값 하나가 빠져도 3단계의 첫 명령부터 실패해 블로그까지 롤백된다(Umami 실패를 무시하는 3단계 구분, 12-8 '실패 처리'가 닿지 않는다). 롤백은 앞 커밋으로 되돌아갈 뿐 원인을 알려 주지 않으므로, Secrets가 원본인 쪽에서 먼저 막고 빠진 이름을 바로 보인다. compose의 `:?`는 서버에서 손으로 compose를 실행할 때의 검사로 그대로 둔다.
 - Umami 값을 `${VAR:-}`로 바꿔 Umami만 실패하게 하는 방식은 택하지 않았다: 빈 비밀번호·`APP_SECRET`일 때의 동작이 `umami-db` 볼륨이 이미 초기화됐는지와 Umami 구현에 따라 달라지고, `SITE_URL` 같은 다른 필수 값의 누락은 여전히 롤백으로 간다.
 - 빌드·push 뒤에 검사한다: 목록을 이 스텝의 `env:` 하나에만 두려고 별도 스텝으로 앞당기지 않는다 (Secret 누락은 드물고, 늦어지는 것은 빌드 몇 분이다. push된 SHA 태그는 서버가 쓰지 않는다).
@@ -322,7 +324,7 @@ main 머지 (deploy.yml)
 - 실행 스테이지: `eclipse-temurin:21-jre`, `EXPOSE 8080`, `ENTRYPOINT ["java", "-jar", "application.jar"]`. JRE 이미지에 `curl`이 있어 compose healthcheck(12-2)에 쓸 수 있다.
 - 기본 프로필은 **이미지**에 `ENV SPRING_PROFILES_ACTIVE=prod`로 둔다. 이 이미지는 운영 전용이고(로컬은 IDE 실행, 12-1), compose에서 빠뜨렸을 때 Swagger가 켜지고 관리자·JWT 키 검사가 꺼진 기본 설정으로 뜨지 않게 한다. 필요하면 compose가 덮어쓴다.
 - JVM 옵션은 이미지에 넣지 않고 compose의 `JAVA_TOOL_OPTIONS`로 준다. 메모리 같은 값은 서버 사양에 따라 달라서다. 주지 않으면 JVM 기본값(컨테이너 메모리 인식)으로 뜬다.
-- 실행 시 필요한 환경변수: `DB_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `REDIS_HOST`, `REDIS_PASSWORD`(`application-prod.yaml`, Redis는 10-6), `JWT_SECRET`(10-6), `ADMIN_USERNAME`, `ADMIN_PASSWORD`(5장 '관리자 계정 생성'). 관리자·JWT 값이 비면 prod 설정에 따라 기동이 멈추고 컨테이너는 0이 아닌 코드로 종료한다.
+- 실행 시 필요한 환경변수: `DB_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `REDIS_HOST`, `REDIS_PASSWORD`(`application-prod.yaml`, Redis는 10-6), `JWT_SECRET`(10-6), `ADMIN_USERNAME`, `ADMIN_PASSWORD`(5장 '관리자 계정 생성'), `REVALIDATE_URL`·`REVALIDATE_SECRET`(5장 '공개 페이지 캐시 갱신'. 앱은 비면 갱신 요청만 하지 않지만, 운영 compose는 `REVALIDATE_SECRET`을 필수로 받는다, 12-2). 관리자·JWT 값이 비면 prod 설정에 따라 기동이 멈추고 컨테이너는 0이 아닌 코드로 종료한다.
 
 **frontend**
 - Node 버전은 `frontend/.nvmrc`(현재 `24`)와 같은 메이저 태그 `node:24-alpine`. Dockerfile은 `.nvmrc`를 읽지 못하므로 `.nvmrc`를 바꿀 때 Dockerfile의 태그도 같이 바꾼다.
@@ -330,7 +332,7 @@ main 머지 (deploy.yml)
 - 실행 스테이지에는 `.next/standalone`(→ `./`), `.next/static`(→ `./.next/static`), `public`(→ `./public`)만 복사한다. standalone 서버가 `.next/cache`에 쓰므로 `--chown=node:node`로 복사한다.
   - `public`은 지금 비어 있어 git에 없다. CI 체크아웃에도 폴더가 있도록 `frontend/public/.gitkeep`을 커밋한다.
 - `ENV NODE_ENV=production`, `PORT=3000`, `HOSTNAME=0.0.0.0`, `EXPOSE 3000`, `CMD ["node", "server.js"]`. `HOSTNAME`을 주지 않으면 Docker가 넣는 컨테이너 ID 호스트명에만 바인딩되어 다른 컨테이너(Nginx)에서 접속하지 못한다.
-- `API_INTERNAL_URL`·`SITE_URL`은 실행 시 compose `environment`로 준다 (11장 'API 주소 처리'·'Metadata', 12-2).
+- `API_INTERNAL_URL`·`SITE_URL`·`REVALIDATE_SECRET`은 실행 시 compose `environment`로 준다 (11장 'API 주소 처리'·'Metadata'·'렌더링 전략', 12-2).
 
 **확인 방법** (로컬, 이슈 완료 조건)
 - 빌드: `docker buildx build --platform linux/arm64 -t blog-backend:local --load backend`, frontend도 같다. 로컬 PostgreSQL·백엔드를 끈 상태에서 성공해야 한다.

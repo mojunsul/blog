@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,7 @@ import io.github.mojunsul.blog.domain.category.entity.Category;
 import io.github.mojunsul.blog.domain.category.repository.CategoryRepository;
 import io.github.mojunsul.blog.global.exception.BusinessException;
 import io.github.mojunsul.blog.global.exception.ErrorCode;
+import io.github.mojunsul.blog.global.revalidate.PublicContentChangedEvent;
 import lombok.RequiredArgsConstructor;
 
 @Service
@@ -24,6 +26,7 @@ public class CategoryService {
 	private static final Logger log = LoggerFactory.getLogger(CategoryService.class);
 
 	private final CategoryRepository categoryRepository;
+	private final ApplicationEventPublisher eventPublisher;
 
 	@Transactional(readOnly = true)
 	public List<CategoryResponse> getCategories() {
@@ -40,6 +43,7 @@ public class CategoryService {
 			throw new BusinessException(ErrorCode.DUPLICATE_SLUG);
 		}
 		log.info("Category created: id={}, slug={}", category.getId(), slug);
+		eventPublisher.publishEvent(new PublicContentChangedEvent());
 		return AdminCategoryResponse.from(category);
 	}
 
@@ -57,6 +61,7 @@ public class CategoryService {
 			throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
 		}
 		log.info("Category updated: id={}, slug={}", id, slug);
+		eventPublisher.publishEvent(new PublicContentChangedEvent());
 		return AdminCategoryResponse.from(category);
 	}
 
@@ -66,5 +71,6 @@ public class CategoryService {
 			throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
 		}
 		log.info("Category deleted: id={}", id);
+		eventPublisher.publishEvent(new PublicContentChangedEvent());
 	}
 }

@@ -1,7 +1,8 @@
-import { cacheLife } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 
 import { ApiError } from "@/lib/api/errors";
 import { apiGet } from "@/lib/api/server";
+import { PUBLIC_DATA_TAG } from "@/lib/revalidate";
 import type { components } from "@/types/api";
 
 type PostSummaryPage = components["schemas"]["PageResponsePostSummaryResponse"];
@@ -16,6 +17,7 @@ export async function getPosts(
 ): Promise<PostSummaryPage> {
   "use cache";
   cacheLife({ revalidate: 60 });
+  cacheTag(PUBLIC_DATA_TAG);
   const params = new URLSearchParams({ page: String(zeroBasedPage) });
   if (filter.category) params.set("category", filter.category);
   if (filter.tag) params.set("tag", filter.tag);
@@ -27,6 +29,7 @@ export async function getPosts(
 export async function getPost(slug: string): Promise<PostDetail | null> {
   "use cache";
   cacheLife({ revalidate: 60 });
+  cacheTag(PUBLIC_DATA_TAG);
   try {
     return await apiGet<PostDetail>(`/api/v1/posts/${slug}`);
   } catch (error) {
@@ -45,6 +48,7 @@ export async function searchPosts(q: string, zeroBasedPage: number): Promise<Pos
 export async function getAllPublishedPosts(): Promise<PostSummary[]> {
   "use cache";
   cacheLife({ revalidate: 60 });
+  cacheTag(PUBLIC_DATA_TAG);
   const posts: PostSummary[] = [];
   for (let page = 0, hasNext = true; hasNext; page++) {
     const result = await apiGet<PostSummaryPage>(`/api/v1/posts?page=${page}&size=50`);

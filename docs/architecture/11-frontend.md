@@ -28,6 +28,7 @@ frontend/src/
 │  ├ not-found.tsx                  # notFound()와 어느 경로에도 맞지 않는 URL의 화면 (PublicShell 포함)
 │  ├ sitemap.ts                    # /sitemap.xml ('sitemap·robots')
 │  ├ robots.ts                     # /robots.txt
+│  ├ internal/revalidate/route.ts  # POST 공개 데이터 캐시 만료 (백엔드 전용, '렌더링 전략')
 │  └ rss.xml/route.ts              # /rss.xml ('RSS 피드·푸터')
 ├ components/
 │  ├ ui/            # Button, Input 등 공통
@@ -58,6 +59,7 @@ frontend/src/
 │  ├ site.ts        # 사이트 이름·설명·주소 (SITE_NAME, SITE_DESCRIPTION, SITE_OPEN_GRAPH, siteUrl, server-only)
 │  ├ sitemap.ts     # sitemap 항목 만들기 (buildSitemap)
 │  ├ rss.ts         # RSS XML 만들기 (buildRss, RSS_PATH, RSS_ALTERNATE_TYPES)
+│  ├ revalidate.ts  # 캐시 태그와 갱신 요청 검사 (PUBLIC_DATA_TAG, isValidRevalidateSecret, '렌더링 전략')
 │  ├ slug.ts        # slug 형식 검사 (isValidSlug, SLUG_PATTERN·MAX_SLUG_LENGTH, 6장 slug 규칙)
 │  ├ image.ts       # 업로드 이미지 주소·파일 검사와 본문 삽입 (isUploadedImageUrl, UPLOADED_IMAGE_URL_PATTERN, validateImageFile, MAX_IMAGE_BYTES, insertImageMarkdown)
 │  └ utils.ts
@@ -80,9 +82,31 @@ frontend/src/
   - `'use cache'` 함수·컴포넌트를 요청 시점 API(`params`, `searchParams`, `connection()`) 없이 호출하면 빌드 때 실행되어 정적 셸에 들어간다(= 빌드 중 백엔드 호출). 반드시 요청 시점 API를 거친 뒤 호출한다.
 - **관리자 페이지**: 클라이언트 컴포넌트, 브라우저에서 `/api/v1` 직접 호출.
 - 화면 접근 제어는 `AdminAuthGuard`(클라이언트)가 하는 이동 편의용이다. **실제 권한 검증은 Spring Security가 담당한다.** 자세한 내용은 '관리자 인증'.
-- 관리자가 글을 저장·수정·삭제해도 공개 페이지는 바로 바뀌지 않는다(본문이 바뀌면 `MarkdownRenderer`의 캐시 키도 바뀐다). 즉시 반영(on-demand revalidate)은 M5 이후 검토한다.
+- **즉시 반영 (on-demand revalidate, M6)**: 관리자가 글·카테고리를 생성·수정·삭제하면 백엔드가 커밋 뒤 프론트의 갱신 Route Handler를 불러 데이터 캐시를 바로 만료시킨다 (백엔드 쪽은 5장 '공개 페이지 캐시 갱신'). `MarkdownRenderer`는 본문이 캐시 키라 따로 만료시키지 않는다.
+  - 트리거를 프론트(Server Action)가 아니라 백엔드에 두는 이유: `access_token` 쿠키가 `Path=/api`(10장)라 관리자 화면 경로로 가는 Server Action 요청에는 실리지 않아 프론트 서버가 관리자를 인증할 수 없다. 백엔드에 두면 관리자 화면이 아닌 API 호출로 바꿔도 반영된다 (CMS 웹훅과 같은 방식).
+  - 캐시 태그: 위 데이터 함수 다섯 개(`getPosts`·`getPost`·`getAllPublishedPosts`·`getPublicCategories`·`getPublicTags`) 모두 `cacheTag(PUBLIC_DATA_TAG)` 하나를 단다 (`PUBLIC_DATA_TAG = "public-data"`, `lib/revalidate.ts`). 변경 하나가 목록·상세·카테고리·태그·sitemap·RSS에 두루 걸리고(카테고리 이름 변경은 모든 글 상세, 글 하나는 태그·카테고리 글 수) slug 변경도 있어, 글·카테고리별 태그로 범위를 좁히면 빠뜨리기 쉽다. 글 수가 적어 모두 다시 불러와도 백엔드 조회 몇 번이다.
+  - Route Handler `app/internal/revalidate/route.ts`의 `POST`만 둔다 (다른 메서드는 Next가 `405`).
+    | 요청 | 결과 |
+    |---|---|
+    | `X-Revalidate-Secret` 헤더가 환경변수 `REVALIDATE_SECRET`과 같음 | `revalidateTag(PUBLIC_DATA_TAG, { expire: 0 })` 뒤 `204` |
+    | 헤더가 없거나 다름, 환경변수가 없거나 빈 값, 같은 헤더 여러 개(`Headers.get`이 `, `로 합쳐 다른 값이 된다) | `401`, 본문 없음, 캐시는 그대로 |
+    - `{ expire: 0 }`: 다음 요청이 새 데이터를 기다려 받는다. `"max"`면 첫 요청이 이전 내용을 받아 관리자가 한 번 더 새로고침해야 한다. `updateTag`는 Server Action에서만 부를 수 있다.
+    - 비교는 순수 함수 `isValidRevalidateSecret(received: string | null, expected: string | undefined): boolean`(`lib/revalidate.ts`)이 한다. `expected`가 없거나 빈 값이면 `received`와 상관없이 `false`, `received`가 `null`이면 `false`, 그 외는 두 값의 SHA-256 digest를 `crypto.timingSafeEqual`로 비교한다 (길이가 달라도 같은 길이로 비교해 시간 차로 값을 추측하지 못하게). 단위 테스트: 같음 `true`, 다름·길이 다름·`null`·`expected` 없음·둘 다 빈 값 `false`.
+    - 외부(Nginx)에서는 이 경로에 닿지 않는다 (12-4 `/internal/` 차단). 백엔드는 compose 네트워크의 `http://frontend:3000`으로 부른다.
+  - `REVALIDATE_SECRET`은 `API_INTERNAL_URL`처럼 실행 시점에 읽는다(빌드에 필요 없다). 로컬에서 없으면 위 표대로 `401`이라 즉시 반영만 빠지고 나머지는 그대로다.
+    - `frontend/.env.example`에 `REVALIDATE_SECRET=`(빈 값)와 "비우면 즉시 반영 요청을 401로 거절한다" 주석을 더한다. 시크릿이라 값은 커밋하지 않고, 화면 확인 때만 `.env.local`에 채운다. 운영 값은 compose가 `infra/.env`에서 받는다(12-2).
+  - 갱신 호출이 실패하면(프론트가 내려가 있음 등) 아래 60초 갱신으로 돌아간다. 그래서 `cacheLife({ revalidate: 60 })`는 그대로 둔다 (관리자 API를 거치지 않는 변경도 이것으로 반영된다).
+  - 화면 확인 (#159 완료 조건. 캐시는 `next dev`에서 다르게 동작하므로 `npm run build && npm start`로 띄운다. frontend `.env.local`과 backend(`local` 프로필 `bootRun`) 환경변수에 같은 `REVALIDATE_SECRET`을 주고 backend에는 `REVALIDATE_URL=http://localhost:3000/internal/revalidate`도 준다. 각 단계는 먼저 공개 페이지를 한 번 열어 캐시를 채운 뒤, 60초가 지나기 전에 확인한다)
+    1. 관리자 화면에서 PUBLISHED 글 작성 → 새로고침 한 번에 `/`, 그 카테고리·태그 페이지, `/sitemap.xml`, `/rss.xml`에 새 글이 보인다
+    2. 그 글의 제목·본문 수정 → `/posts/{slug}` 새로고침 한 번에 바뀐 제목·본문. slug를 바꾸면 새 주소가 열리고 이전 주소는 not-found. 삭제 → 상세가 not-found, `/`에서 빠진다
+    3. 카테고리 이름 수정 → 그 카테고리 글의 상세에 새 이름. 카테고리 삭제 → 글 상세에서 카테고리가 빠진다
+    4. `curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:3000/internal/revalidate`(헤더 없음)·틀린 헤더 → `401`, 맞는 헤더 → `204`, `GET` → `405`. frontend에 `REVALIDATE_SECRET` 없이 띄우면 맞는 헤더여도 `401`
+    5. frontend를 끈 채 관리자 API로 글 수정 → `200`(3초 안), backend 로그에 갱신 실패 `WARN` 한 줄(시크릿 없음). backend에 `REVALIDATE_URL`·`REVALIDATE_SECRET` 없이 띄우면 요청·로그 없이 저장된다
+    6. 관리자 글 목록·카테고리 화면의 안내 문구가 '관리자 글 목록'·'관리자 카테고리'에 적은 새 문구다
+    7. 환경변수 없이 `npm run build`·`npx next typegen` 성공
+- 갱신 호출이 실패했거나 관리자 API를 거치지 않은 변경은 아래처럼 늦게 반영된다.
   - 데이터 캐시는 stale-while-revalidate다: `revalidate` 60초가 지난 뒤 첫 요청은 이전 내용을 받으면서 백그라운드 갱신을 시작하고, 그다음 요청부터 새 내용을 받는다. `expire`를 정하지 않아(만료 없음) 요청이 없으면 갱신도 없으므로 반영 지연에 상한이 없다.
-  - 사이트 안 링크 이동은 클라이언트 캐시(`stale`, 기본 5분)를 먼저 쓰므로 더 늦게 보일 수 있다. 새로고침은 이 캐시를 거치지 않는다.
+- 사이트 안 링크 이동은 클라이언트 캐시(`stale`, 기본 5분)를 먼저 쓰므로 즉시 반영 뒤에도 이미 사이트를 보던 탭에서는 늦게 보일 수 있다. 새로고침은 이 캐시를 거치지 않는다.
 
 ### 빌드 시 API 의존 제거
 CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next build`가 데이터 fetch를 하는 페이지를 미리 렌더링하면 빌드가 실패한다.
@@ -192,7 +216,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 - `useEffect` 안의 오류는 Next 오류 화면으로 가지 않으므로 네트워크 오류도 아래 표대로 화면에서 다룬다 ('에러 처리'의 "그대로 던진다"는 서버 컴포넌트 기준).
 
 **화면**
-- 제목 "글"과 "새 글" 링크(`/admin/posts/new`, 화면은 #77). 그 아래 안내 한 줄: "저장·삭제한 내용은 1분이 지난 뒤 공개 페이지를 열면 갱신되며, 한 번 더 새로고침해야 보일 수 있습니다." ('렌더링 전략'의 반영 지연. 방문이 없으면 갱신되지 않는 것까지는 적지 않는다: 관리자는 보통 직접 열어 확인한다)
+- 제목 "글"과 "새 글" 링크(`/admin/posts/new`, 화면은 #77). 그 아래 안내 한 줄: "저장·삭제한 내용은 공개 페이지에 바로 반영됩니다. 바로 보이지 않으면 1분 뒤 두 번 새로고침해 주세요." ('렌더링 전략'의 즉시 반영과, 갱신 호출이 실패했을 때의 60초 stale-while-revalidate. 방문이 없으면 갱신되지 않는 것까지는 적지 않는다: 관리자는 보통 직접 열어 확인한다)
 - 상태 필터: 링크 "전체"·"작성 중"·"발행됨"(`/admin/posts`, `?status=DRAFT`, `?status=PUBLISHED`, 바꾸면 첫 페이지). 현재 필터는 `aria-current="page"`로 표시한다.
 - 표 열: 제목(`/admin/posts/{id}/edit` 링크, 화면은 #77), 상태(`DRAFT` "작성 중", `PUBLISHED` "발행됨"), 카테고리(이름, 없으면 "-"), 발행일(`formatDate`, `publishedAt`이 `null`이면 "-"), 수정일(`formatDate(updatedAt)`), 삭제 버튼. 순서는 API 정렬(`id` 내림차순) 그대로다.
 - `Pagination`은 공개 목록과 같은 컴포넌트에 위 링크 규칙의 `pageHref`를 넘긴다.
@@ -367,7 +391,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 - API: `lib/api/admin-categories.ts`에 더한다 (`client.ts` 사용, 타입은 `api.d.ts`의 `CategoryRequest`·`AdminCategoryResponse`): `createCategory(body)`(`POST /admin/categories`), `updateCategory(id, body)`(`PUT /admin/categories/{id}`), `deleteCategory(id)`(`DELETE /admin/categories/{id}`). 저장 응답은 쓰지 않고 목록을 다시 불러온다 (`postCount`가 없다, 8-4).
 
 **화면**
-- 제목 아래 안내 한 줄: "변경한 내용은 1분이 지난 뒤 공개 페이지를 열면 갱신되며, 한 번 더 새로고침해야 보일 수 있습니다." ('관리자 글 목록'과 같은 문구. 공개 글 화면의 카테고리 이름은 `posts.ts`·`taxonomy.ts` 캐시를 거친다, '렌더링 전략'. 즉시 반영은 하지 않는다)
+- 제목 아래 안내 한 줄: "변경한 내용은 공개 페이지에 바로 반영됩니다. 바로 보이지 않으면 1분 뒤 두 번 새로고침해 주세요." ('관리자 글 목록'과 같은 이유. 공개 글 화면의 카테고리 이름은 `posts.ts`·`taxonomy.ts` 캐시를 거치고, 카테고리 변경도 즉시 반영 대상이다, '렌더링 전략')
 - 표 열: 이름, slug, 발행 글 수(`postCount`), 수정 버튼, 삭제 버튼. 순서는 API 정렬(`name` 오름차순, 8-1) 그대로다. `name`은 중복될 수 있어 slug 열로 구분한다 (6장). 열 이름을 "발행 글 수"로 하는 이유: `postCount`는 PUBLISHED만 세어(8-1) 작성 중 글이 빠진다.
 - 목록 상태별 표시 (제목·안내·폼은 항상 보인다)
   | 상태 | 화면 |
@@ -565,7 +589,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
   | 첫 페이지 결과 없음 | "{name} 카테고리에 아직 글이 없습니다." / "#{name} 태그가 달린 글이 없습니다." |
   | `page` 2 이상인데 `content`가 빔 | `notFound()` |
   - `{name}`은 목록 API의 카테고리 `name`, 태그 `name`이다. React가 텍스트로 이스케이프해 표시한다.
-  - 태그 페이지의 첫 페이지 빈 결과는 태그 목록과 글 목록의 캐시가 따로 갱신되어(각 60초) 생길 수 있다 (태그가 달린 유일한 글을 DRAFT로 바꾼 직후 등). 카테고리도 같은 이유로 지운 카테고리가 잠시 빈 페이지로 열릴 수 있다. 반영 지연은 '렌더링 전략'과 같이 받아들인다.
+  - 태그 페이지의 첫 페이지 빈 결과는 즉시 반영의 갱신 호출이 실패했을 때 태그 목록과 글 목록의 캐시가 따로 갱신되어(각 60초) 생길 수 있다 (태그가 달린 유일한 글을 DRAFT로 바꾼 직후 등). 즉시 반영은 두 캐시를 함께 만료시킨다. 카테고리도 같은 이유로 지운 카테고리가 잠시 빈 페이지로 열릴 수 있다. 반영 지연은 '렌더링 전략'과 같이 받아들인다.
   - `notFound()`의 상태 코드·`noindex`는 '글 목록 페이지'와 같다. 검색 페이지와 달리 색인을 막지 않는다 (분류마다 고정된 주소 하나다). 그 외 metadata는 'Metadata'.
 - **`TagBadge`** (`components/post/TagBadge.tsx`, 상태 없는 서버 컴포넌트): `name`과 선택 `postCount`를 받아 `tagHref(name, 1)`로 가는 `Link` "#{name}"을 그린다. `postCount`가 있으면 "#{name} ({postCount})". 글 목록·상세의 태그(개수 없음)와 '글 목록 페이지'의 태그 목록(개수 있음)이 쓴다.
 
@@ -718,11 +742,12 @@ Umami 추적 스크립트를 공개 페이지에만 넣는다. 서버 배치·�
 - `MarkdownRenderer`는 async 서버 컴포넌트라 단위 테스트하지 않는다. 렌더링 결과는 글 상세 페이지에서 시드 글로 확인한다.
 
 ### 프론트엔드 테스트
-- Vitest로 `lib/`의 로직이 있는 순수 함수만 단위 테스트한다 (`date.ts`, `errors.ts`의 파싱 함수, `pagination.ts`, `post-status.ts`, `post-id.ts`, `slug.ts`, `cookie.ts`, `next-path.ts`, `single-flight.ts`, `search.ts`, `tags.ts`, `taxonomy.ts`, `sitemap.ts`, `rss.ts`, `image.ts`).
+- Vitest로 `lib/`의 로직이 있는 순수 함수만 단위 테스트한다 (`date.ts`, `errors.ts`의 파싱 함수, `pagination.ts`, `post-status.ts`, `post-id.ts`, `slug.ts`, `cookie.ts`, `next-path.ts`, `single-flight.ts`, `search.ts`, `tags.ts`, `taxonomy.ts`, `sitemap.ts`, `rss.ts`, `revalidate.ts`, `image.ts`).
   - `image.ts`: `isUploadedImageUrl`(12-10 형식의 주소 통과, `null`·`""`·`http://`·다른 버킷·다른 호스트·UUID가 아닌 이름·대문자 확장자·`svg`·뒤에 `?a=1`이 붙은 주소 거절), `validateImageFile`(네 MIME 통과, `image/svg+xml`·`""` 거절, 5,242,880바이트 통과·5,242,881바이트 거절, 형식과 크기를 함께 어기면 형식 문구), `insertImageMarkdown`(빈 본문, 커서만 있는 가운데, 선택 범위 교체, 끝에 넣기, 돌려받은 선택 범위가 `이미지 설명`을 가리킴)
   - `tags.ts`: `parseTags`(쉼표·앞뒤 공백·빈 조각·대소문자·중복과 순서, `İ`처럼 소문자로 바꾸면 길어지는 문자), `validateTags`(10·11개, 50·51자는 소문자로 바꾼 뒤 기준, 한글·숫자·`node-js` 통과, `-a`·`a-`·`a--b`·`a_b`·`a b` 거절, 여러 규칙을 어기면 개수 초과가 먼저이고 그다음은 항목 순서대로 항목마다 길이 → 패턴인 첫 메시지: 11개 중 첫 항목이 51자면 개수 메시지, `["a_b", "x"×51]`이면 "태그는 문자·숫자·하이픈만 쓸 수 있습니다", `["x"×51 + "_", "a_b"]`이면 "태그는 50자 이하여야 합니다")
   - `sitemap.ts`: `buildSitemap`(위 표의 주소 순서, `SITE_URL` 끝 `/` 유무와 무관한 절대 주소, 글 `lastModified`는 `updatedAt`, `postCount` 0 카테고리 제외, 한글 태그 인코딩, 글·카테고리·태그가 모두 비면 `/` 하나)
   - `rss.ts`: `buildRss`(채널 값과 `atom:link`, 항목 요소와 순서, 21개면 앞 20개, `summary`·`category`가 `null`이면 요소 없음, `pubDate` 형식, `SITE_URL` 끝 `/` 유무와 무관한 절대 주소, `&<>"'`가 든 제목·요약·카테고리 이스케이프(`&lt;`가 `&amp;lt;`로 두 번 바뀌지 않음), 요약의 `\u0001`·`\uFFFF`와 제목·카테고리의 `\uFFFF` 제거, 줄바꿈·탭 유지, 글이 없으면 `<item>` 없음)
+  - `revalidate.ts`: `isValidRevalidateSecret` ('렌더링 전략'의 즉시 반영에 적은 경우)
   - `taxonomy.ts`: `categoryHref`·`tagHref`(`page` 1이면 `page` 없음, 2면 `?page=2`, 한글 태그는 `encodeURIComponent`, `node-js`는 그대로), `parseTagNameParam`(인코딩된 한글 → 한글, `a%20b` → `a b`, `Spring`은 바꾸지 않음, `%E0%A4%A`·`%` → `null`)
   - `async` 서버 컴포넌트는 Vitest·Jest 모두 단위 테스트를 지원하지 않으므로 단위 테스트하지 않는다.
   - `server.ts`는 `server-only`가 테스트 환경에서 import 시 오류를 던지므로 단위 테스트하지 않는다 (실제 호출은 화면에서 확인).

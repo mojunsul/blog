@@ -25,6 +25,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -56,6 +57,7 @@ import io.github.mojunsul.blog.fixture.TagFixture;
 import io.github.mojunsul.blog.global.common.PageResponse;
 import io.github.mojunsul.blog.global.exception.BusinessException;
 import io.github.mojunsul.blog.global.exception.ErrorCode;
+import io.github.mojunsul.blog.global.revalidate.PublicContentChangedEvent;
 
 @ExtendWith(MockitoExtension.class)
 class PostServiceTest {
@@ -77,6 +79,9 @@ class PostServiceTest {
 	@Mock
 	PostTagRepository postTagRepository;
 
+	@Mock
+	ApplicationEventPublisher eventPublisher;
+
 	Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
 	PostService postService;
@@ -84,7 +89,7 @@ class PostServiceTest {
 	@BeforeEach
 	void setUp() {
 		postService = new PostService(postRepository, postQueryRepository, categoryRepository, tagRepository,
-			postTagRepository, clock);
+			postTagRepository, clock, eventPublisher);
 	}
 
 	private static PostRequest request(PostStatus status, Long categoryId) {
@@ -605,5 +610,72 @@ class PostServiceTest {
 
 		// when & then
 		assertThatCode(() -> postService.increaseViewCount("post")).doesNotThrowAnyException();
+	}
+
+	@Test
+	void 작성에_성공하면_공개_콘텐츠_변경_이벤트를_발행한다() {
+		// given
+		given(postRepository.saveAndFlush(any(Post.class))).willAnswer(i -> i.getArgument(0));
+
+		// when
+		postService.create(request(List.of()));
+
+		// then
+		then(eventPublisher).should().publishEvent(new PublicContentChangedEvent());
+	}
+
+	@Test
+	void 작성이_slug_중복으로_실패하면_이벤트를_발행하지_않는다() {
+		// given
+		given(postRepository.saveAndFlush(any(Post.class))).willThrow(violation("post_slug_key"));
+
+		// when & then
+		assertThatThrownBy(() -> postService.create(request(List.of()))).isInstanceOf(BusinessException.class);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 수정에_성공하면_공개_콘텐츠_변경_이벤트를_발행한다() {
+		// given
+		given(postRepository.findWithCategoryById(1L))
+			.willReturn(Optional.of(PostFixture.published("my-post", Instant.parse("2026-10-11T01:00:00Z"))));
+
+		// when
+		postService.update(1L, request(List.of()));
+
+		// then
+		then(eventPublisher).should().publishEvent(new PublicContentChangedEvent());
+	}
+
+	@Test
+	void 수정할_글이_없으면_이벤트를_발행하지_않는다() {
+		// given
+		given(postRepository.findWithCategoryById(1L)).willReturn(Optional.empty());
+
+		// when & then
+		assertThatThrownBy(() -> postService.update(1L, request(List.of()))).isInstanceOf(BusinessException.class);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 삭제에_성공하면_공개_콘텐츠_변경_이벤트를_발행한다() {
+		// given
+		given(postRepository.deleteByIdReturningCount(1L)).willReturn(1);
+
+		// when
+		postService.delete(1L);
+
+		// then
+		then(eventPublisher).should().publishEvent(new PublicContentChangedEvent());
+	}
+
+	@Test
+	void 삭제할_글이_없으면_이벤트를_발행하지_않는다() {
+		// given
+		given(postRepository.deleteByIdReturningCount(1L)).willReturn(0);
+
+		// when & then
+		assertThatThrownBy(() -> postService.delete(1L)).isInstanceOf(BusinessException.class);
+		then(eventPublisher).shouldHaveNoInteractions();
 	}
 }
