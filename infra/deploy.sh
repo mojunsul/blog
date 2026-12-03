@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # 서버에서 실행: deploy 워크플로가 .env.next를 보낸 뒤 배포할 커밋의 이 스크립트를 실행한다.
-# 쉬는 색(blue/green)에 새 버전을 띄워 확인한 뒤 Nginx가 보내는 색을 바꾼다.
 set -Eeuo pipefail
 
 SHA=$1
@@ -41,7 +40,7 @@ wait_healthy() {
 	return 1
 }
 
-# 5초 간격 최대 6회. frontend는 healthcheck가 없어 기동 직후 실패와 nginx 재생성 시간을 재시도로 넘긴다.
+# frontend는 healthcheck가 없어 기동 직후 실패와 nginx 재생성 시간을 재시도로 넘긴다.
 retry() {
 	local i
 	for i in $(seq 6); do

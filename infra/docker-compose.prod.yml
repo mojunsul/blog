@@ -7,7 +7,7 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
-# 블루·그린 두 색이 같은 정의를 쓴다. 색마다 다른 값(API_INTERNAL_URL, REVALIDATE_URL, depends_on)만 서비스에서 덮어쓴다
+# 색마다 다른 값(API_INTERNAL_URL, REVALIDATE_URL, depends_on)은 서비스에서 덮어쓴다
 x-frontend-environment: &frontend-environment
   SITE_URL: ${SITE_URL:?SITE_URL is required}
   UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
