@@ -207,10 +207,10 @@ nginx 이미지는 `nginx:1-alpine`(12-7과 같은 메이저 태그 원칙). `in
 - 받기: `os object list`(위)로 이름을 고르고 `(umask 077; docker compose -f infra/docker-compose.prod.yml run --rm -T backup os object get --bucket-name blog-backup --name <이름> --file - > ~/restore.dump)`.
 - 운영 DB 복구(데이터 손실·새 서버):
   0. 새 서버만: 먼저 'OCI 설정' 2대로 동적 그룹 규칙의 OCID를 새 인스턴스로 바꾸고, '받기'의 `os object list`가 객체 목록을 출력할 때까지 기다린다 (IAM 변경 반영에 몇 분 걸릴 수 있다). 목록 조회는 `OBJECT_INSPECT` 권한이 있어야 성공해 반영을 보여 준다. `os ns get`은 권한 없이도 성공해 대기 조건으로 쓰지 않는다. 바꾸기 전에는 목록 조회가 `BucketNotFound`(404) 등 권한 오류로 실패한다 (Object Storage는 권한이 없을 때 버킷이 없다는 404를 돌려준다). 10분이 지나도 실패하면 규칙의 OCID와 정책을 콘솔에서 다시 확인한다. 그 뒤 출력된 목록에서 이름을 골라 '받기'를 이어 한다.
-  1. `docker compose -f infra/docker-compose.prod.yml up -d postgres` (새 서버는 '서버 준비'에서 첫 배포 대신 이것부터 한다), `docker compose ... stop backend`
+  1. `docker compose -f infra/docker-compose.prod.yml up -d postgres` (새 서버는 '서버 준비'에서 첫 배포 대신 이것부터 한다), `docker compose ... stop backend-blue backend-green` (어느 색이 떠 있든 둘 다 멈춘다, 12-6 '블루·그린 배포')
   2. `docker compose ... exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'` (새 서버에서는 backend가 Flyway로 만든 빈 스키마가 있을 수 있어 항상 다시 만든다)
   3. `docker compose ... exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' < ~/restore.dump`. 실패하면 DB가 일부만 복구된 상태이므로 원인(오류 줄)을 고친 뒤 2부터 다시 한다. 받은 파일이 깨졌으면 그 전날 백업을 받는다.
-  4. `docker compose ... up -d --no-build` → backend가 `healthy`가 된다 (Flyway 이력도 복구되어 마이그레이션이 이어진다). `rm ~/restore.dump`
+  4. `docker compose ... up -d --no-build` → 두 색 backend가 모두 `healthy`가 된다 (서비스를 지정하지 않은 `up -d`라 두 색이 다 뜨고, Nginx는 현재 색으로 보낸다. 다음 배포가 이전 색을 지운다, 12-6) (Flyway 이력도 복구되어 마이그레이션이 이어진다). `rm ~/restore.dump`
   5. 새 서버만: 'OCI 설정' 5대로 crontab 줄을 등록하고(ping URL은 Healthchecks.io 콘솔에서 복사한다, 12-9) `crontab -l`로 확인한다. crontab은 이전 호스트에만 있어 빠뜨리면 백업이 멈추고, 성공 신호도 끊겨 다음 날 알림 메일이 온다.
   - `admin` 행이 복구되므로 관리자 값 검사(5장 '관리자 계정 생성')는 건너뛰고, 로그인 비밀번호는 백업 시점의 것이다. `.env`의 값과 다르면 12-2 '관리자 비밀번호 변경'을 한다.
 - 복구 테스트(새 DB, 운영 DB는 건드리지 않는다):
@@ -286,7 +286,7 @@ main 머지 (deploy.yml)
 4. 새 색 확인(전환 전): backend-$NEW의 health 상태가 `healthy`가 될 때까지 최대 180초(`start_period` 60초 + `retries`×`interval`에 여유) 기다린다. 이어서 nginx 컨테이너 안에서 `wget -q -O /dev/null http://frontend-$NEW:3000/`와 `http://backend-$NEW:8080/api/v1/posts`가 둘 다 성공하는지 5초 간격 최대 6회 본다 (`nginx:1-alpine`의 busybox `wget`. Nginx가 보낼 이름과 네트워크 그대로 보고, healthcheck가 없는 frontend의 기동 직후 실패를 재시도로 넘긴다). `/`는 frontend와 frontend→backend 연결을, `/api/v1/posts`는 backend와 DB를 확인한다.
 5. 전환: 전환 파일을 `NEW`로 쓴다 (임시 파일에 쓰고 `mv`). `up -d --no-build nginx`(compose의 nginx 정의가 바뀌었으면 여기서 다시 만들어진다) → `git diff --quiet $PREV <SHA> -- infra/nginx/nginx.conf`가 실패하면(파일 하나 마운트라 reload로 반영되지 않는다, 12-2 '서버 준비') `up -d --no-deps --force-recreate nginx`, 아니면 `exec -T nginx nginx -t` 뒤 `exec -T nginx nginx -s reload`. `nginx -t`를 먼저 하는 이유: reload는 설정 오류여도 신호만 보내고 0으로 끝나 실패를 놓친다. `conf.d/`·`active/`는 디렉터리 마운트라 reload로 반영된다. reload는 이전 워커가 처리 중인 요청을 마친 뒤 내려가므로 전환 중 요청이 끊기지 않는다.
 6. 전환 후 확인(Nginx 경유): `curl -fsSk https://localhost/`와 `https://localhost/api/v1/posts`가 둘 다 2xx인지 5초 간격 최대 6회 본다 (nginx를 다시 만든 경우의 기동 시간을 넘기기 위해).
-7. 성공: `.env.prev` 삭제 → 이전 색 제거 → 이미지 정리, 종료 코드 0. 7단계의 명령은 배포가 끝난 뒤의 일이라 실패해도 롤백하지 않고 오류만 출력한 뒤 종료 코드 0으로 끝낸다 (9단계 `trap`에 걸리지 않게 한다).
+7. 성공: `.env.prev` 삭제 → 이전 색 제거 → 이미지 정리(8단계), 종료 코드 0. 7·8단계의 명령은 배포가 끝난 뒤의 일이라 실패해도 롤백하지 않고 오류만 출력한 뒤 종료 코드 0으로 끝낸다 (9단계 `trap`에 걸리지 않게 한다).
    - 이전 색 제거: `rm -sf backend-$OLD frontend-$OLD`, 이어서 `up -d --no-build --remove-orphans nginx`(compose에 없는 서비스의 컨테이너만 지운다. #160 이전의 `backend`·`frontend` 컨테이너가 대상이고, 그 뒤로는 지울 것이 없다. profile 서비스(certbot·backup)는 compose에 있어 대상이 아니다). 6단계를 거치는 동안 전환 전 Nginx 워커가 보낸 요청은 끝나고, 남은 요청은 Spring Boot 기본 graceful shutdown이 `docker stop` 대기(10초) 안에서 마친다.
 8. 이미지 정리: backend·frontend의 이전 이미지 정리(디스크가 작다. 이전 이미지는 GHCR에 남는다). 이전 색 컨테이너를 지운 뒤라 그 이미지도 지워진다.
    - 정리 대상은 `ghcr.io/mojunsul/blog-*` 중 이번 SHA가 아닌 태그(첫 자동 배포 뒤의 `local` 포함)와 태그 없는 이미지만이다: `docker image ls --filter 'reference=ghcr.io/mojunsul/blog-*' --filter dangling=false --format '{{.Repository}}:{{.Tag}}' | { grep -v ":<SHA>$" || true; } | xargs -r docker rmi`, 이어서 `docker image prune -f`(태그 없는 이미지만. 같은 SHA를 Re-run으로 다시 빌드하면 이전 이미지가 태그를 잃는다). 지울 태그가 없으면(같은 SHA 재배포, 예: Secrets 변경 `workflow_dispatch`) 아무것도 지우지 않는 정상 경우다. `grep -v`는 남는 줄이 없으면 종료 코드 1이라 `pipefail`에서 정리 실패로 가지 않게 `|| true`로 감싼다.
@@ -305,7 +305,7 @@ main 머지 (deploy.yml)
 **수동 운영** (README에 적는다)
 - 이전 버전으로 되돌리기: Actions에서 되돌릴 커밋의 성공한 deploy 실행을 "Re-run all jobs"한다 (그 커밋으로 다시 빌드·배포). Re-run은 원래 실행 뒤 30일 안에만 되므로, 그보다 오래된 커밋은 `git revert` PR로 되돌린다. 이후 main 머지가 다시 배포하므로, 원인 커밋은 `git revert` PR로 고친다.
   - #160 이전 커밋으로 되돌리면 그 커밋의 스크립트가 `backend`·`frontend`를 띄우고 nginx를 다시 만들어(설정 차이) 그쪽으로 보내지만 blue·green 컨테이너는 남는다. 배포가 성공한 뒤 서버에서 `docker compose -f infra/docker-compose.prod.yml up -d --no-build --remove-orphans nginx`로 지운다.
-- Secrets 변경 반영(관리자 비밀번호 등, 12-2): Secrets를 바꾸고 Actions에서 deploy를 `workflow_dispatch`로 실행한다. `.env` 값이 바뀐 서비스만 compose가 다시 만든다.
+- Secrets 변경 반영(관리자 비밀번호 등, 12-2): Secrets를 바꾸고 Actions에서 deploy를 `workflow_dispatch`로 실행한다. backend·frontend는 값 변경과 상관없이 새 색으로 만들어지고(12-2 '관리자 비밀번호 변경' 3), 그 밖의 서비스(postgres·redis·nginx·umami)는 `.env` 값이 바뀐 것만 compose가 다시 만든다.
 - Umami 이미지 업데이트(매월)는 12-8 '업데이트'.
 - nginx·postgres·certbot·backup 이미지 버전을 올린 뒤: 그 커밋의 배포가 성공하면 서버에서 `docker image ls <저장소>`(저장소 이름은 `nginx`·`postgres`·`certbot/certbot`·`ghcr.io/oracle/oci-cli`)로 이전 태그를 확인하고 `docker image rm <저장소>:<이전 태그>`로 지운다.
   - nginx·postgres: 실행 중인 컨테이너가 쓰는 이미지는 `rm`이 거부하므로 현재 버전은 지워지지 않는다.
@@ -432,7 +432,7 @@ main 머지 (deploy.yml)
 - 로컬(운영 compose, 12-3 '로컬에서 운영 compose 띄우기'·12-4 '확인 방법'의 실행): `infra/.env`에 `UMAMI_DB_PASSWORD`·`UMAMI_APP_SECRET`을 더 채우고 `UMAMI_WEBSITE_ID`는 비운 채 띄운다.
   1. `docker compose -p blog-prod ps`에서 `umami`가 `127.0.0.1:3001->3000/tcp`, `umami-db`는 포트 없음. `ss -ltn`에서 3001이 `127.0.0.1`에만 있다.
   2. `UMAMI_WEBSITE_ID`가 빈 상태에서 `curl -sk https://localhost/`에 `/stats/script.js`가 없다. `infra/.env`의 `UMAMI_DB_PASSWORD`를 비우면 `docker compose -f infra/docker-compose.prod.yml config`가 `UMAMI_DB_PASSWORD is required`로 실패한다 (`UMAMI_APP_SECRET`도 같다).
-  3. `http://localhost:3001`에서 위 '설치' 2·3(도메인은 `localhost`)을 하고, ID를 `infra/.env`에 넣어 `IMAGE_TAG=local docker compose -f infra/docker-compose.prod.yml up -d frontend`로 다시 만든다.
+  3. `http://localhost:3001`에서 위 '설치' 2·3(도메인은 `localhost`)을 하고, ID를 `infra/.env`에 넣어 `IMAGE_TAG=local docker compose -f infra/docker-compose.prod.yml up -d frontend-blue`로 다시 만든다 (로컬은 전환 파일이 없어 Nginx가 blue로 보낸다, 12-6 '블루·그린 배포'. green도 떠 있으면 `frontend-blue frontend-green`을 함께 다시 만든다).
   4. `curl -sk https://localhost/`와 `/posts/{slug}`의 응답에 `/stats/script.js`와 웹사이트 ID가 있고, `/admin/login`·`/foo`(맞지 않는 URL)에는 없다.
   5. `curl -sk -o /dev/null -w '%{http_code} %{content_type}\n' https://localhost/stats/script.js`가 `200`·JavaScript. `https://localhost/stats/login`·`/stats/api/auth/verify`는 Next 404다.
   6. Chromium으로 `https://localhost/`를 연 뒤 글 링크를 눌러 이동하면(클라이언트 이동) 개발자 도구 Network에 `/stats/api/send`가 두 번 `200`이고, 대시보드 웹사이트 화면에 `/`·`/posts/{slug}` 방문이 보인다. `/admin/login`을 직접 열면 send 요청이 없다.

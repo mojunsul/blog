@@ -279,3 +279,4 @@
   - frontend의 `API_INTERNAL_URL`과 backend의 `REVALIDATE_URL`은 같은 색끼리 연결 (12-2, 3장, 11장)
   - 마이그레이션 호환 규칙: 한 번에 해도 되는 변경과 두 배포로 나누는 변경(expand–contract), Redis·쿠키·JWT 형식도 이전 버전과 호환 (12-6)
   - 메모리는 배포 중에만 한 벌씩 더 떠 제한·JVM 옵션을 더하지 않음, 확인 방법(전환 배포·무중단 루프·메모리·전환 전 롤백) (12-6)
+  - 두 색 서비스 이름 반영: 운영 DB 복구 1·4단계는 `backend-blue`·`backend-green` 둘 다(12-5), Umami 확인 3은 `frontend-blue`(12-8), Secrets 변경 반영은 backend·frontend가 늘 새 색으로 만들어짐, 배포 후 정리의 실패 무시 규칙은 7·8단계 모두 (12-6), 3장 구성도 줄 정리

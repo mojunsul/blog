@@ -13,8 +13,8 @@
 │  backend ──→ postgres (:5432, 외부 비공개)              │
 │  backend ──→ redis (:6379, 외부 비공개, Refresh 토큰)    │
 │  umami ──→ umami-db (12-8, 대시보드는 SSH 터널)          │
-│  frontend ─(서버 컴포넌트 fetch)→ http://backend-<색>:8080│
-│  backend ─(변경 커밋 뒤 캐시 갱신)→ frontend-<색>:3000/internal
+│  frontend ─(서버 컴포넌트 fetch)→ backend-<색>:8080   │
+│  backend ─(캐시 갱신)→ frontend-<색>:3000/internal    │
 │                                                       │
 │  호스트 cron → backup.sh (매일, 12-5)                  │
 │   ├ exec postgres pg_dump → 호스트 임시 파일            │
