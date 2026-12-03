@@ -6,7 +6,7 @@
 
 ## 서버 구성
 
-`infra/docker-compose.prod.yml`: nginx, certbot, frontend, backend, postgres, backup. certbot·backup은 `profiles`라 상주하지 않고 `run`으로만 실행한다. 호스트에 여는 포트는 nginx의 80·443뿐이다. 비밀값의 원본은 GitHub Secrets이고, 서버의 `infra/.env`는 자동 배포부터 deploy가 매번 다시 쓴다.
+`infra/docker-compose.prod.yml`: nginx, certbot, frontend-blue·frontend-green, backend-blue·backend-green(블루·그린 두 색), postgres, redis, backup. certbot·backup은 `profiles`라 상주하지 않고 `run`으로만 실행한다. 호스트에 여는 포트는 nginx의 80·443뿐이다. 비밀값의 원본은 GitHub Secrets이고, 서버의 `infra/.env`는 자동 배포부터 deploy가 매번 다시 쓴다.
 
 ## 배포
 
@@ -31,9 +31,14 @@ main에 머지하면(`backend/`·`frontend/`·`infra/`·`deploy.yml`이 바뀐 �
   ```bash
   docker compose -f infra/docker-compose.prod.yml pull certbot
   ```
-- **배포 상태 확인** (서버 `~/blog`): backend·frontend 태그가 배포한 SHA다.
+- **배포 상태 확인** (서버 `~/blog`): 한 색의 backend·frontend만 있고 태그가 배포한 SHA이며, 전환 파일의 색이 그 색이다.
   ```bash
   docker compose -f infra/docker-compose.prod.yml ps --format '{{.Service}} {{.Image}}'
+  cat infra/nginx/active/upstream.conf
+  ```
+- **#160 이전 커밋으로 되돌린 뒤**: 그 커밋의 스크립트는 `backend`·`frontend`를 띄우고 Nginx가 그쪽으로 보내지만 blue·green 컨테이너는 남는다. 배포가 성공한 뒤 서버에서 지운다.
+  ```bash
+  docker compose -f infra/docker-compose.prod.yml up -d --no-build --remove-orphans nginx
   ```
 
 ## 최초 배포 (서버, 1회)
@@ -191,9 +196,9 @@ docker compose -f infra/docker-compose.prod.yml run --rm -T backup os object lis
 **운영 DB 복구** (데이터 손실·새 서버)
 
 0. 새 서버만: 위 'OCI 설정' 2로 동적 그룹 규칙의 OCID를 새 인스턴스로 바꾸고, 위 수동 백업 절의 목록 명령이 객체 목록을 출력할 때까지 기다린 뒤 그 목록에서 이름을 골라 '받기'를 한다. 목록 조회는 버킷 권한이 있어야 성공하므로 IAM 반영을 보여 준다 (인증 확인의 `os ns get`은 권한 없이도 성공해 이 확인에 쓰지 않는다). 바꾸기 전에는 `BucketNotFound`(404) 등 권한 오류로 실패한다. 10분이 지나도 실패하면 규칙의 OCID와 정책을 콘솔에서 다시 확인한다. 새 서버는 '최초 배포'의 1부터 5까지를 마친 뒤 6(첫 배포) 대신 이 절차를 하고, `infra/.env`의 `IMAGE_TAG`는 비워 둔다 (4단계가 `latest`를 GHCR에서 받는다. `local`이면 로컬 이미지가 없어 실패한다).
-1. postgres만 띄우고 backend를 멈춘다.
+1. postgres만 띄우고 backend를 멈춘다 (어느 색이 떠 있든 둘 다 멈춘다).
    ```bash
-   docker compose -f infra/docker-compose.prod.yml up -d postgres && docker compose -f infra/docker-compose.prod.yml stop backend
+   docker compose -f infra/docker-compose.prod.yml up -d postgres && docker compose -f infra/docker-compose.prod.yml stop backend-blue backend-green
    ```
 2. DB를 다시 만든다 (새 서버에는 backend가 Flyway로 만든 빈 스키마가 있을 수 있다).
    ```bash
@@ -203,7 +208,7 @@ docker compose -f infra/docker-compose.prod.yml run --rm -T backup os object lis
    ```bash
    docker compose -f infra/docker-compose.prod.yml exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' < ~/restore.dump
    ```
-4. 서비스를 띄우고 backend가 `healthy`가 되면 덤프를 지운다.
+4. 서비스를 띄우고 두 색 backend가 모두 `healthy`가 되면 덤프를 지운다 (서비스를 지정하지 않아 두 색이 다 뜨고 Nginx는 현재 색으로 보낸다. 다음 배포가 이전 색을 지운다).
    ```bash
    docker compose -f infra/docker-compose.prod.yml up -d --no-build --wait && rm ~/restore.dump
    ```
@@ -264,8 +269,8 @@ OCI 설정 (콘솔, 최초 1회. 위 'OCI 설정'의 동적 그룹 `blog-backup`
    ```bash
    docker compose -f infra/docker-compose.prod.yml exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM admin"'
    ```
-3. Actions에서 deploy를 `workflow_dispatch`로 실행한다. `.env`가 바뀌어 backend 컨테이너가 다시 만들어진다 (`restart`는 바뀐 값을 읽지 않는다).
-4. 새 비밀번호로 로그인한다. backend가 기동하지 않으면 `docker compose -f infra/docker-compose.prod.yml logs backend`의 값 검사 오류를 보고 Secret을 고쳐 3을 다시 한다. 기동하지 못하면 deploy가 이전 `.env`로 롤백하므로 이전 비밀번호로 계정이 다시 만들어진다.
+3. Actions에서 deploy를 `workflow_dispatch`로 실행한다. 새 색 backend가 바뀐 `.env`로 만들어진다 (`restart`는 컨테이너를 다시 만들지 않아 바뀐 값을 읽지 않는다).
+4. 새 비밀번호로 로그인한다. backend가 기동하지 않으면 그 deploy 실행 로그의 롤백 출력(실패한 새 색 컨테이너는 롤백이 지운다)에서 값 검사 오류를 보고 Secret을 고쳐 3을 다시 한다. 기동하지 못하면 deploy가 이전 `.env`로 롤백하므로 이전 비밀번호로 계정이 다시 만들어진다.
 
 ## 방문자 분석 (Umami)
 

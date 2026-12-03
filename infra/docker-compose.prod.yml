@@ -7,6 +7,46 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# 색마다 다른 값(API_INTERNAL_URL, REVALIDATE_URL, depends_on)은 서비스에서 덮어쓴다
+x-frontend-environment: &frontend-environment
+  SITE_URL: ${SITE_URL:?SITE_URL is required}
+  UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+  REVALIDATE_SECRET: ${REVALIDATE_SECRET:?REVALIDATE_SECRET is required}
+
+x-frontend: &frontend
+  image: ghcr.io/mojunsul/blog-frontend:${IMAGE_TAG:-latest}
+  build: ../frontend
+  restart: unless-stopped
+  logging: *default-logging
+
+x-backend-environment: &backend-environment
+  DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-blog}
+  POSTGRES_USER: ${POSTGRES_USER:-blog}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+  REDIS_HOST: redis
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+  JWT_SECRET: ${JWT_SECRET}
+  ADMIN_USERNAME: ${ADMIN_USERNAME}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+  REVALIDATE_SECRET: ${REVALIDATE_SECRET:?REVALIDATE_SECRET is required}
+
+x-backend: &backend
+  image: ghcr.io/mojunsul/blog-backend:${IMAGE_TAG:-latest}
+  build: ../backend
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 60s
+  logging: *default-logging
+
 services:
   nginx:
     image: nginx:1-alpine
@@ -19,9 +59,7 @@ services:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - ./certbot/conf:/etc/letsencrypt:ro
       - ./certbot/www:/var/www/certbot:ro
-    depends_on:
-      backend:
-        condition: service_healthy
+      - ./nginx/active:/etc/nginx/active:ro
     logging: *default-logging
 
   # 상주하지 않고 `run --rm certbot <명령>`으로만 실행한다
@@ -41,47 +79,35 @@ services:
       OCI_CLI_AUTH: instance_principal
     logging: *default-logging
 
-  frontend:
-    image: ghcr.io/mojunsul/blog-frontend:${IMAGE_TAG:-latest}
-    build: ../frontend
-    restart: unless-stopped
+  frontend-blue:
+    <<: *frontend
     environment:
-      API_INTERNAL_URL: http://backend:8080
-      SITE_URL: ${SITE_URL:?SITE_URL is required}
-      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
-      REVALIDATE_SECRET: ${REVALIDATE_SECRET:?REVALIDATE_SECRET is required}
+      <<: *frontend-environment
+      API_INTERNAL_URL: http://backend-blue:8080
     depends_on:
-      backend:
+      backend-blue:
         condition: service_healthy
-    logging: *default-logging
 
-  backend:
-    image: ghcr.io/mojunsul/blog-backend:${IMAGE_TAG:-latest}
-    build: ../backend
-    restart: unless-stopped
+  frontend-green:
+    <<: *frontend
     environment:
-      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-blog}
-      POSTGRES_USER: ${POSTGRES_USER:-blog}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      REDIS_HOST: redis
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
-      JWT_SECRET: ${JWT_SECRET}
-      ADMIN_USERNAME: ${ADMIN_USERNAME}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      REVALIDATE_URL: http://frontend:3000/internal/revalidate
-      REVALIDATE_SECRET: ${REVALIDATE_SECRET:?REVALIDATE_SECRET is required}
+      <<: *frontend-environment
+      API_INTERNAL_URL: http://backend-green:8080
     depends_on:
-      postgres:
+      backend-green:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 60s
-    logging: *default-logging
+
+  backend-blue:
+    <<: *backend
+    environment:
+      <<: *backend-environment
+      REVALIDATE_URL: http://frontend-blue:3000/internal/revalidate
+
+  backend-green:
+    <<: *backend
+    environment:
+      <<: *backend-environment
+      REVALIDATE_URL: http://frontend-green:3000/internal/revalidate
 
   postgres:
     image: postgres:18

@@ -92,7 +92,7 @@ frontend/src/
     | 헤더가 없거나 다름, 환경변수가 없거나 빈 값, 같은 헤더 여러 개(`Headers.get`이 `, `로 합쳐 다른 값이 된다) | `401`, 본문 없음, 캐시는 그대로 |
     - `{ expire: 0 }`: 다음 요청이 새 데이터를 기다려 받는다. `"max"`면 첫 요청이 이전 내용을 받아 관리자가 한 번 더 새로고침해야 한다. `updateTag`는 Server Action에서만 부를 수 있다.
     - 비교는 순수 함수 `isValidRevalidateSecret(received: string | null, expected: string | undefined): boolean`(`lib/revalidate.ts`)이 한다. `expected`가 없거나 빈 값이면 `received`와 상관없이 `false`, `received`가 `null`이면 `false`, 그 외는 두 값의 SHA-256 digest를 `crypto.timingSafeEqual`로 비교한다 (길이가 달라도 같은 길이로 비교해 시간 차로 값을 추측하지 못하게). 단위 테스트: 같음 `true`, 다름·길이 다름·`null`·`expected` 없음·둘 다 빈 값 `false`.
-    - 외부(Nginx)에서는 이 경로에 닿지 않는다 (12-4 `/internal/` 차단). 백엔드는 compose 네트워크의 `http://frontend:3000`으로 부른다.
+    - 외부(Nginx)에서는 이 경로에 닿지 않는다 (12-4 `/internal/` 차단). 백엔드는 compose 네트워크의 같은 색 frontend(`http://frontend-<색>:3000`, 12-2)로 부른다.
   - `REVALIDATE_SECRET`은 `API_INTERNAL_URL`처럼 실행 시점에 읽는다(빌드에 필요 없다). 로컬에서 없으면 위 표대로 `401`이라 즉시 반영만 빠지고 나머지는 그대로다.
     - `frontend/.env.example`에 `REVALIDATE_SECRET=`(빈 값)와 "비우면 즉시 반영 요청을 401로 거절한다" 주석을 더한다. 시크릿이라 값은 커밋하지 않고, 화면 확인 때만 `.env.local`에 채운다. 운영 값은 compose가 `infra/.env`에서 받는다(12-2).
   - 갱신 호출이 실패하면(프론트가 내려가 있음 등) 아래 60초 갱신으로 돌아간다. 그래서 `cacheLife({ revalidate: 60 })`는 그대로 둔다 (관리자 API를 거치지 않는 변경도 이것으로 반영된다).
@@ -115,7 +115,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
 - `next.config`에 `output: 'standalone'`을 설정해 Docker 이미지를 경량화한다.
 
 ### API 주소 처리
-- 서버 컴포넌트: 환경변수 `API_INTERNAL_URL` (로컬 `http://localhost:8080`, 서버 `http://backend:8080`)
+- 서버 컴포넌트: 환경변수 `API_INTERNAL_URL` (로컬 `http://localhost:8080`, 서버 `http://backend-<같은 색>:8080`, 12-2)
   - `NEXT_PUBLIC_`이 아니므로 빌드 때 박히지 않고 실행 시점에 읽힌다. 이미지 하나를 환경변수만 바꿔 쓴다.
   - 값이 없으면 기본값으로 대신하지 않고, 호출 시점에 명확한 오류를 낸다 (운영 설정 누락이 엉뚱한 주소 연결로 숨지 않게).
   - 로컬: `frontend/.env.example`(커밋, 값 `http://localhost:8080`)을 `.env.local`로 복사해 쓴다. 운영: `docker-compose.prod.yml`의 `environment`에 직접 적는다 (비밀값 아님).

@@ -16,3 +16,7 @@ infra/certbot/
 
 # Claude Code worktree
 .claude/worktrees/
+
+# 블루·그린 전환 파일(deploy.sh가 서버에서 쓴다)
+infra/nginx/active/*
+!infra/nginx/active/.gitkeep
