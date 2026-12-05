@@ -754,6 +754,7 @@ Umami 추적 스크립트를 공개 페이지에만 넣는다. 서버 배치·�
   - `client.ts`와 `auth.ts`·`admin-posts.ts`·`admin-categories.ts`(브라우저 전역·`fetch`에 기대는 파일), `loginSchema`·`postSchema`·`categorySchema`(라이브러리 규칙을 그대로 선언)는 단위 테스트하지 않는다. 흐름은 '관리자 인증'·'관리자 글 목록'·'관리자 글 작성·수정'·'관리자 카테고리'의 화면 확인으로 본다.
 - 최소 구성: `vitest`, `vitest.config.mts`(`resolve: { tsconfigPaths: true }`로 `@/` 별칭 해석, Vite 내장 기능이라 `vite-tsconfig-paths` 플러그인은 쓰지 않는다), `"test": "vitest run"`. React Testing Library·jsdom은 컴포넌트 테스트가 필요해질 때 추가한다.
 - `vitest`는 정확한 버전으로 고정한다(`^` 없음). Vitest는 메이저가 7~9개월마다 나와 깨지는 변경이 있으므로, 메이저 업그레이드는 별도 이슈로 한다.
+- 커버리지 도구(`@vitest/coverage-v8`)는 두지 않는다. 대상이 `lib/` 순수 함수로 좁고 함수별로 확인할 경우를 위 목록이 정해 두어, 빠진 경우는 검증이 목록과 대조해 찾는다. 의존성을 하나 더 두는 만큼 얻는 것이 작다 (백엔드는 5장 '테스트 커버리지').
 
 ### API 타입 생성
 ```json

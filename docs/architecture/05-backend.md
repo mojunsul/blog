@@ -101,6 +101,13 @@ backend/src/test/java/io/github/mojunsul/blog/
   - 테스트 프로필은 `test` 하나로 둔다. 특정 테스트만 설정이 달라야 하면 프로필을 바꾸지 않고 `@SpringBootTest(properties = ...)`로 그 값만 바꾼다.
   - `build.gradle`에서 프로필을 지정하지 않는다 (`@ActiveProfiles`와 섞이면 시스템 프로퍼티가 덮어써진다).
   - M2에서 프로필에 따라 동작이 달라지는 Controller 테스트가 생기면 `ControllerTestSupport`를 두고 같은 어노테이션을 붙인다.
+- **테스트 커버리지**: Gradle 내장 `jacoco` 플러그인으로 측정한다 (의존성 추가 없음). `build.gradle`에서 `test`에 `finalizedBy jacocoTestReport`를 걸어, 테스트가 끝나면 HTML 리포트(`backend/build/reports/jacoco/test/html/index.html`)가 생긴다.
+  - 기준치(`jacocoTestCoverageVerification`)로 빌드를 실패시키지 않는다. 무엇을 테스트할지는 CLAUDE.md '테스트'의 계층별 기준이 정하고, 리포트는 그 기준 안에서 빠진 분기를 찾는 데 쓴다. 기준치를 두면 아래처럼 테스트할 이유가 없는 코드까지 숫자를 맞추려고 테스트하게 된다.
+  - CI는 리포트를 아티팩트로 올리지 않는다. 1인 프로젝트라 필요할 때 로컬에서 본다.
+  - 리포트에 빠진 곳으로 남아도 테스트하지 않는 코드 (#161에서 측정)
+    - `OciImageStorage`: OCI SDK와 인스턴스 메타데이터에 기대 로컬·CI에서 실행할 수 없다. 운영 확인은 12-10.
+    - `LocalDataInitializer`: local 프로필의 개발용 시드라 운영 동작이 아니다.
+    - `BlogApplication.main`, 재현할 수 없는 checked 예외의 `catch`(`MultipartFile.getBytes()`의 `IOException`, SHA-256의 `NoSuchAlgorithmException`), 설정 기본값이 빈 문자열이거나 Redis가 파이프라인 밖에서 `null`을 주지 않아 실행되지 않는 방어용 `null` 분기.
 
 **공개 페이지 캐시 갱신 (M6)**
 - 글·카테고리를 바꾸면 커밋 뒤 프론트의 `POST /internal/revalidate`를 불러 공개 페이지 데이터 캐시를 바로 만료시킨다. 프론트 쪽 동작·이유와 응답은 11장 '렌더링 전략'의 '즉시 반영'.
