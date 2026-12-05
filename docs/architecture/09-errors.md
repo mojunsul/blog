@@ -17,6 +17,10 @@ Spring의 `ProblemDetail`을 사용하고, 확장 필드로 `code`, `errors`를 
 ```
 - 프론트는 `code`로 분기하고 `detail`을 사용자 메시지로 쓴다.
 - `errors`는 검증 실패 시에만 채운다 (그 외에는 빈 배열).
+  - 요청 본문·쿼리 record(`@Valid`)의 검증 실패는 `field`가 record 필드 이름이다. 컨트롤러 메서드 파라미터에 직접 붙인 제약(`@RequestParam @Min(1) int n` 등, `HandlerMethodValidationException`)이 실패해도 같은 `400` `INVALID_INPUT`이고, `field`는 Java 메서드 파라미터 이름(`MethodParameter.getParameterName()`), `reason`은 제약의 메시지다.
+    - 제약을 붙인 파라미터는 `@RequestParam`·`@PathVariable`에 다른 이름(`@RequestParam("page") int n`)을 주지 않는다. 주면 `field`가 요청 이름이 아니라 Java 이름(`n`)이 되어 클라이언트가 보낸 이름과 어긋난다.
+    - 같은 파라미터의 값 형식이 틀리면(`?n=abc`) 제약 검사 전에 타입 변환이 실패한다(`MethodArgumentTypeMismatchException`). 결과는 `400` `INVALID_INPUT`, `errors` `[]`다 (JSON 파싱 실패 같은 프레임워크 400과 같은 처리). 아래 `"형식이 올바르지 않습니다"` 규칙은 record 바인딩 실패처럼 `errors`에 항목이 생기는 경우에만 쓰인다.
+    - 제약 실패와 형식 오류는 지금 이런 제약을 붙인 엔드포인트가 없어 `GlobalExceptionHandlerTest`의 테스트 컨트롤러로 확인한다.
 - `errors[].reason`에는 사용자에게 보여 줄 수 있는 메시지만 넣는다. 타입 변환 실패(예: `?page=abc`)처럼 프레임워크가 만든 메시지(클래스명, 예외 메시지)는 내보내지 않고 `"형식이 올바르지 않습니다"`로 바꾼다. 타입별 메시지(`messages.properties`의 `typeMismatch`)는 쓰지 않는다 (타입이 늘 때 빠뜨리면 다시 내부 메시지가 나가므로).
 - 500 에러는 내부 정보(스택 트레이스, SQL)를 노출하지 않는다.
 

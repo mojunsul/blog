@@ -101,6 +101,15 @@ backend/src/test/java/io/github/mojunsul/blog/
   - 테스트 프로필은 `test` 하나로 둔다. 특정 테스트만 설정이 달라야 하면 프로필을 바꾸지 않고 `@SpringBootTest(properties = ...)`로 그 값만 바꾼다.
   - `build.gradle`에서 프로필을 지정하지 않는다 (`@ActiveProfiles`와 섞이면 시스템 프로퍼티가 덮어써진다).
   - M2에서 프로필에 따라 동작이 달라지는 Controller 테스트가 생기면 `ControllerTestSupport`를 두고 같은 어노테이션을 붙인다.
+- **테스트 커버리지**: Gradle 내장 `jacoco` 플러그인으로 측정한다 (의존성 추가 없음). `build.gradle`에서 `test`에 `finalizedBy jacocoTestReport`를 걸어, 테스트가 끝나면 HTML 리포트(`backend/build/reports/jacoco/test/html/index.html`)가 생긴다.
+  - 기준치(`jacocoTestCoverageVerification`)로 빌드를 실패시키지 않는다. 무엇을 테스트할지는 CLAUDE.md '테스트'의 계층별 기준이 정하고, 리포트는 그 기준 안에서 빠진 분기를 찾는 데 쓴다. 기준치를 두면 아래처럼 테스트할 이유가 없는 코드까지 숫자를 맞추려고 테스트하게 된다.
+  - CI는 리포트를 아티팩트로 올리지 않는다. 1인 프로젝트라 필요할 때 로컬에서 본다.
+  - 리포트에 빠진 곳으로 남아도 테스트하지 않는 코드 (#161에서 측정, 놓친 분기 13개·줄 83개 중 `GlobalExceptionHandler.handleHandlerMethodValidationException`(9장, #161에서 테스트 추가)을 뺀 전부). 이 목록에 없는 곳이 빠지면 테스트가 빠진 것이다.
+    - 로컬·CI에서 실행할 수 없는 운영 전용 코드: `OciImageStorage` 전체(OCI SDK와 인스턴스 메타데이터에 기댄다, 운영 확인은 12-10), 그것만 부르는 `ImageType.contentType()`.
+    - 운영 동작이 아닌 코드: `LocalDataInitializer` 전체(local 프로필의 개발용 시드), `BlogApplication.main`.
+    - 재현할 수 없는 checked 예외의 `catch`: `ImageService.upload`의 `MultipartFile.getBytes()` `IOException`, `AuthService.sha256Hex`의 `NoSuchAlgorithmException`(SHA-256은 모든 JVM이 제공한다).
+    - 들어오지 않는 값을 막는 방어 조건의 한쪽 분기: 설정 기본값이 빈 문자열이라 `null`이 오지 않는 `AdminProperties.toString`의 `password == null`, `AuthProperties.toString`의 `jwtSecret == null`, `FrontendCacheRevalidator.isBlank`의 `value == null`. Redis가 파이프라인 밖에서 `null`을 주지 않는 `RefreshTokenRepository.deleteAllByAdminId`의 `tokenHashes != null`. springdoc가 지금 DTO로 만들지 않는 스키마 형태를 거르는 `OpenApiConfig.responseSchemaCustomizer`의 `schema.getProperties() != null`와 `OpenApiConfig.isNullableRef`의 조건. `GlobalExceptionHandler.createResponseEntity`의 두 조건: 직접 처리하는 예외는 ProblemDetail을 넘기고 `ResponseEntityExceptionHandler`도 처리하는 예외마다 본문을 ProblemDetail로 만들어 본문이 ProblemDetail이 아닌 경우가 없는 `body instanceof ProblemDetail`의 거짓 분기, 직접 만든 ProblemDetail은 `ProblemDetailFactory`가 `code`·`errors`를 함께 채우고 프레임워크 ProblemDetail은 둘 다 없어 한쪽만 있는 경우가 없는 `errors`·`code` 존재 검사.
+    - 분기 없는 한 줄 메서드: `UnavailableImageStorage.upload`(예외만 던진다, 응답 변환은 `BusinessException` 처리 테스트가 확인), `RevalidateProperties.toString`(시크릿을 늘 `****`로 가린다).
 
 **공개 페이지 캐시 갱신 (M6)**
 - 글·카테고리를 바꾸면 커밋 뒤 프론트의 `POST /internal/revalidate`를 불러 공개 페이지 데이터 캐시를 바로 만료시킨다. 프론트 쪽 동작·이유와 응답은 11장 '렌더링 전략'의 '즉시 반영'.
