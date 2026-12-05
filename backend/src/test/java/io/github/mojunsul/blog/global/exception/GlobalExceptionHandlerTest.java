@@ -22,9 +22,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 
 @ExtendWith(OutputCaptureExtension.class)
@@ -59,6 +61,12 @@ class GlobalExceptionHandlerTest {
 		void query(
 			@Valid
 			Query query) {}
+
+		@GetMapping("/test/param")
+		void param(
+			@RequestParam
+			@Min(value = 1, message = "1 이상이어야 합니다")
+			int n) {}
 
 		@PostMapping("/test/validate")
 		void validate(
@@ -135,5 +143,25 @@ class GlobalExceptionHandlerTest {
 
 		// then
 		assertThat(output.getAll()).doesNotContain("/test/validate").doesNotContain("INVALID_INPUT");
+	}
+
+	@Test
+	void 메서드_파라미터_제약을_어기면_400과_파라미터_이름별_오류를_응답한다() throws Exception {
+		// when & then
+		mockMvc.perform(get("/test/param").param("n", "0"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+			.andExpect(jsonPath("$.errors.length()").value(1))
+			.andExpect(jsonPath("$.errors[0].field").value("n"))
+			.andExpect(jsonPath("$.errors[0].reason").value("1 이상이어야 합니다"));
+	}
+
+	@Test
+	void 메서드_파라미터_형식이_잘못되면_400과_빈_errors를_응답한다() throws Exception {
+		// when & then
+		mockMvc.perform(get("/test/param").param("n", "abc"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+			.andExpect(jsonPath("$.errors").isEmpty());
 	}
 }
