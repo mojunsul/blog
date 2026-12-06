@@ -56,16 +56,45 @@ class RefreshTokenRepositoryTest extends RedisRepositoryTestSupport {
 	}
 
 	@Test
-	void deleteByTokenHash는_토큰_키만_지운다() {
+	void markUsed가_MARKED면_Set에서_그_해시가_빠지고_토큰_키는_남는다() {
 		// given
 		refreshTokenRepository.save("hash-1", 1L);
+		refreshTokenRepository.save("hash-2", 1L);
+
+		// when
+		refreshTokenRepository.markUsed("hash-1");
+
+		// then
+		assertThat(redisTemplate.opsForSet().members("refresh_token:admin:1")).containsExactly("hash-2");
+		assertThat(redisTemplate.hasKey("refresh_token:hash-1")).isTrue();
+	}
+
+	@Test
+	void deleteByTokenHash는_토큰_키와_Set의_그_해시를_지우고_다른_해시는_남긴다() {
+		// given
+		refreshTokenRepository.save("hash-1", 1L);
+		refreshTokenRepository.save("hash-2", 1L);
 
 		// when
 		refreshTokenRepository.deleteByTokenHash("hash-1");
 
 		// then
 		assertThat(redisTemplate.hasKey("refresh_token:hash-1")).isFalse();
-		assertThat(redisTemplate.hasKey("refresh_token:admin:1")).isTrue();
+		assertThat(redisTemplate.opsForSet().members("refresh_token:admin:1")).containsExactly("hash-2");
+	}
+
+	@Test
+	void deleteByTokenHash에_없는_해시를_넘기면_다른_키를_건드리지_않는다() {
+		// given
+		refreshTokenRepository.save("hash-1", 1L);
+
+		// when
+		refreshTokenRepository.deleteByTokenHash("none");
+
+		// then
+		assertThat(redisTemplate.keys("refresh_token:*")).containsExactlyInAnyOrder("refresh_token:hash-1",
+			"refresh_token:admin:1");
+		assertThat(redisTemplate.opsForSet().members("refresh_token:admin:1")).containsExactly("hash-1");
 	}
 
 	@Test
