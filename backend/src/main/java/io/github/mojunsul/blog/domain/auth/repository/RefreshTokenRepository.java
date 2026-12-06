@@ -18,12 +18,14 @@ public class RefreshTokenRepository {
 	private static final String ADMIN_KEY = "refresh_token:admin:";
 	private static final Duration TTL = Duration.ofDays(14);
 
+	// Set 키는 저장된 adminId를 읽어야 알 수 있어 KEYS 대신 스크립트 안에서 만든다 (단일 Redis라 Cluster 제약은 받아들인다)
 	// 키 확인과 used 표시를 한 번에 해야 같은 토큰의 동시 요청 중 하나만 MARKED가 된다
 	private static final DefaultRedisScript<List> MARK_USED = new DefaultRedisScript<>("""
 		if redis.call('EXISTS', KEYS[1]) == 0 then return {'NOT_FOUND'} end
 		local adminId = redis.call('HGET', KEYS[1], 'adminId')
 		if redis.call('HEXISTS', KEYS[1], 'used') == 1 then return {'REUSED', adminId} end
 		redis.call('HSET', KEYS[1], 'used', '1')
+		redis.call('SREM', ARGV[1] .. adminId, ARGV[2])
 		return {'MARKED', adminId}
 		""", List.class);
 
@@ -52,14 +54,20 @@ public class RefreshTokenRepository {
 	}
 
 	public MarkUsedResult markUsed(String tokenHash) {
-		List<?> result = redisTemplate.execute(MARK_USED, List.of(TOKEN_KEY + tokenHash));
+		List<?> result = redisTemplate.execute(MARK_USED, List.of(TOKEN_KEY + tokenHash), ADMIN_KEY, tokenHash);
 		MarkUsedResult.Status status = MarkUsedResult.Status.valueOf((String)result.get(0));
 		Long adminId = result.size() > 1 ? Long.valueOf((String)result.get(1)) : null;
 		return new MarkUsedResult(status, adminId);
 	}
 
 	public void deleteByTokenHash(String tokenHash) {
-		redisTemplate.delete(TOKEN_KEY + tokenHash);
+		String tokenKey = TOKEN_KEY + tokenHash;
+		Object adminId = redisTemplate.opsForHash().get(tokenKey, "adminId");
+		if (adminId == null) {
+			return;
+		}
+		redisTemplate.opsForSet().remove(ADMIN_KEY + adminId, tokenHash);
+		redisTemplate.delete(tokenKey);
 	}
 
 	public void deleteAllByAdminId(Long adminId) {

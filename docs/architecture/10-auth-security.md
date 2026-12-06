@@ -133,17 +133,18 @@
   | 키 | 타입 | 값 | TTL |
   |---|---|---|---|
   | `refresh_token:{해시}` | Hash | `adminId`, 재발급에 쓴 뒤 `used`=`1` | 발급 + 14일 (`EXPIRE 1209600`) |
-  | `refresh_token:admin:{adminId}` | Set | 그 관리자에게 발급한 해시들 | 발급할 때마다 14일로 다시 설정 |
+  | `refresh_token:admin:{adminId}` | Set | 그 관리자의 아직 쓸 수 있는 토큰 해시들 (재발급에 쓰거나 로그아웃하면 뺀다) | 발급할 때마다 14일로 다시 설정 |
 - 만료는 Redis TTL이 정한다. 키가 사라진 토큰은 없는 토큰과 같고, 만료 정리 스케줄러를 두지 않는다. 만료 판정에 `Clock`을 쓰지 않으므로(Redis 서버 시각) 만료 경계는 테스트하지 않고, Repository 테스트로 TTL이 설정됐는지만 본다.
 - 값에 username이 아니라 `adminId`를 두는 이유: 비밀번호 변경 절차(5장 '관리자 계정 생성')로 `admin` 행을 지우고 다시 만들면 id가 새로 매겨져(IDENTITY), 남은 토큰은 아래 재발급 2에서 관리자를 찾지 못해 거절된다. username이면 같은 이름으로 다시 만든 관리자에게 이전 토큰이 이어진다.
 - `RefreshTokenRepository`(`domain/auth/repository`, `@Repository` 클래스)가 `StringRedisTemplate`으로 다룬다. Spring Data Redis의 `@RedisHash` 리포지토리는 아래 `markUsed` 같은 조건부 갱신을 표현할 수 없고, 보조 인덱스에 TTL로 사라진 키가 남아 쓰지 않는다.
   - `save(해시, adminId)`: 두 키의 `HSET`·`EXPIRE`·`SADD`·`EXPIRE`를 `MULTI`/`EXEC`(`SessionCallback`)로 묶는다. 중간에 끊겨 TTL 없는 키가 남지 않게 한다.
-  - `markUsed(해시)`: Lua 스크립트 하나(`DefaultRedisScript`)로 키 확인과 `used` 표시를 원자적으로 하고 `MarkUsedResult(status, adminId)`(record, `status`는 enum)를 돌려준다. 키 없음 → `NOT_FOUND`(`adminId` null), `used` 없음 → 표시하고 `MARKED`, `used` 있음 → `REUSED`. 스크립트가 원자적으로 실행되므로 같은 토큰의 동시 요청 중 하나만 `MARKED`다 (조회 후 갱신으로 나누면 둘 다 성공할 수 있다).
-  - `deleteByTokenHash(해시)`: 토큰 키만 `DEL`한다. Set의 해시는 남겨 둔다 (아래 전체 삭제에서 없는 키를 `DEL`해도 무해하고, Set은 TTL로 사라진다).
-  - `deleteAllByAdminId(adminId)`: Set의 해시를 읽어 각 토큰 키와 Set을 `DEL`한다. 읽기와 삭제 사이에 그 관리자의 새 토큰이 발급되면 남을 수 있는데, 관리자 1명이라 받아들인다.
+  - `markUsed(해시)`: Lua 스크립트 하나(`DefaultRedisScript`)로 키 확인과 `used` 표시를 원자적으로 하고 `MarkUsedResult(status, adminId)`(record, `status`는 enum)를 돌려준다. 키 없음 → `NOT_FOUND`(`adminId` null), `used` 없음 → 표시하고 Set에서 그 해시를 `SREM`한 뒤 `MARKED`, `used` 있음 → `REUSED`. 토큰 키는 재사용 감지에 쓰이므로 TTL까지 남긴다. 스크립트가 원자적으로 실행되므로 같은 토큰의 동시 요청 중 하나만 `MARKED`다 (조회 후 갱신으로 나누면 둘 다 성공할 수 있다).
+    - Set 키는 저장된 `adminId`를 읽어야 알 수 있어 `KEYS`로 넘기지 않고 스크립트 안에서 만든다. 키 접두사와 해시는 `ARGV`로 넘겨 접두사 상수를 Java 한 곳에 둔다. `KEYS`에 없는 키를 쓰면 Redis Cluster에서 깨지지만 Redis는 단일 서버라(12-2) 받아들인다. 스크립트 밖에서 `SREM`하면 왕복이 하나 늘고, 사이에 끊기면 해시가 Set에 남는다.
+  - `deleteByTokenHash(해시)`: 토큰 키의 `adminId`를 `HGET`하고, 있으면 Set에서 그 해시를 `SREM`한 뒤 토큰 키를 `DEL`한다. 없으면(이미 로그아웃했거나 만료된 토큰) 지울 키가 없으므로 아무것도 하지 않는다. 원자적으로 묶지 않는다: 중간에 끊겨 해시가 Set에 남아도 아래 전체 삭제가 없는 키를 `DEL`할 뿐이다.
+  - `deleteAllByAdminId(adminId)`: Set의 해시(아직 쓸 수 있는 토큰)를 읽어 각 토큰 키와 Set을 `DEL`한다. 사용 처리된 토큰 키는 Set에 없어 TTL까지 남는다: 쓸 수 없는 키이고, 다시 쓰면 또 `REUSED`로 감지된다. 읽기와 삭제 사이에 그 관리자의 새 토큰이 발급되면 남을 수 있는데, 관리자 1명이라 받아들인다.
 - Redis 연결 실패·응답 지연(`spring.data.redis.timeout: 2s`, Lettuce 기본 60초는 요청을 너무 오래 붙잡는다)은 잡지 않아 `500` `INTERNAL_ERROR`(9장)가 된다. 재시도하지 않는다. 로그인·재발급·로그아웃만 실패하고 공개 API는 Redis를 쓰지 않아 영향이 없다.
 - 기존 `refresh_token` 테이블은 `V3__drop_refresh_token.sql`로 지우고 `RefreshToken` 엔티티·`RefreshTokenFixture`, `RefreshTokenCleaner`, `SchedulingConfig`(다른 `@Scheduled`가 없다)도 지운다. 행을 Redis로 옮기지 않는다: 배포 뒤 관리자가 한 번 다시 로그인하면 된다.
-- 메모리: 키 하나가 수백 바이트이고 14일 안의 로그인·재발급 수만큼만 남아 `maxmemory`를 두지 않는다.
+- 메모리: 토큰 키 하나가 수백 바이트이고 14일 안의 로그인·재발급 수만큼만 남는다 (15분마다 재발급해도 1,400개 안팎). Set에는 아직 쓸 수 있는 토큰만 남아 보통 로그인한 기기 수만큼이다. Set의 TTL은 발급마다 늘어나 Set이 사라지지 않을 수 있으므로, 쓴 해시를 빼지 않으면 Set이 끝없이 커진다. `maxmemory`를 두지 않는다.
 
 **재발급 (`AuthService.refresh`)**
 - `@Transactional`을 두지 않는다 (DB 쓰기가 없고, Redis 명령은 DB 트랜잭션에 묶이지 않는다).
@@ -163,6 +164,6 @@
 - 의존성 `spring-boot-starter-data-redis`(Lettuce). 설정은 `application.yaml`에 `spring.data.redis.timeout: 2s`만 두고 host·port는 기본값(`localhost:6379`, local은 `infra/docker-compose.yml`의 Redis, 12-1)을 쓴다. `application-prod.yaml`은 `host: ${REDIS_HOST}`, `password: ${REDIS_PASSWORD}`(12-2).
 - Actuator의 Redis 헬스 인디케이터(Boot 기본)를 끄지 않는다. Redis가 죽으면 `/actuator/health`가 `DOWN`이 되어 배포(12-6)가 롤백된다: 로그인할 수 없는 상태로 배포를 끝내지 않는다.
 - 테스트는 Testcontainers `redis:8`(`GenericContainer`, 포트 6379)을 PostgreSQL과 같이 `TestContainers`에 두고 모든 테스트가 공유한다.
-  - Repository: `RedisRepositoryTestSupport`(`@DataRedisTest` + Redis 컨테이너 + `@ActiveProfiles("test")`, 의존성 `spring-boot-starter-data-redis-test`). `@DataRedisTest`는 직접 만든 `@Repository` 클래스를 올리지 않으므로 테스트가 `@Import(RefreshTokenRepository.class)`한다. `save`의 두 키와 TTL(`getExpire`가 1209000초 초과, 1209600초 이하), `markUsed`의 세 결과, 같은 토큰을 두 번 `markUsed`하면 `MARKED` → `REUSED`, `deleteAllByAdminId`가 다른 관리자의 키를 지우지 않음을 확인한다. 각 테스트 전에 `flushDb`.
+  - Repository: `RedisRepositoryTestSupport`(`@DataRedisTest` + Redis 컨테이너 + `@ActiveProfiles("test")`, 의존성 `spring-boot-starter-data-redis-test`). `@DataRedisTest`는 직접 만든 `@Repository` 클래스를 올리지 않으므로 테스트가 `@Import(RefreshTokenRepository.class)`한다. `save`의 두 키와 TTL(`getExpire`가 1209000초 초과, 1209600초 이하), `markUsed`의 세 결과, 같은 토큰을 두 번 `markUsed`하면 `MARKED` → `REUSED`, `MARKED`면 Set에서 그 해시가 빠지고 토큰 키는 남는다, `deleteByTokenHash`가 토큰 키와 Set의 그 해시를 지우고 Set의 다른 해시는 남긴다, `deleteByTokenHash`에 없는 해시를 넘기면 예외 없이 그 관리자의 Set 등 다른 키를 건드리지 않는다, `deleteAllByAdminId`가 다른 관리자의 키를 지우지 않음을 확인한다. 각 테스트 전에 `flushDb`.
   - Service(Mockito): 재발급의 다섯 갈래(빈 값, `MARKED`+관리자 있음·없음, `REUSED`, `NOT_FOUND`).
-  - 통합(`IntegrationTestSupport`, Redis 등록 추가): 로그인하면 `refresh_token:{64자 소문자 16진수}` 하나와 `refresh_token:admin:{adminId}` 하나만 생기고 원문이 든 키는 없다, 재발급 회전, 재사용하면 그 관리자의 키가 모두 지워진다, 로그아웃하면 키가 지워진다. 이전 `noRollbackFor` 통합 테스트는 이유가 없어져 지운다.
+  - 통합(`IntegrationTestSupport`, Redis 등록 추가): 로그인하면 `refresh_token:{64자 소문자 16진수}` 하나와 `refresh_token:admin:{adminId}` 하나만 생기고 원문이 든 키는 없다, 재발급 회전(재발급을 여러 번 해도 Set에는 마지막 토큰의 해시 하나만 남는다), 재사용하면 401이고 그 관리자의 쓸 수 있는 토큰 키와 Set이 지워져 회전으로 받은 새 토큰도 쓸 수 없다(사용 처리된 키만 남는다), 로그아웃하면 키가 지워진다. 이전 `noRollbackFor` 통합 테스트는 이유가 없어져 지운다.

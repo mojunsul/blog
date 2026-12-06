@@ -6,6 +6,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -138,16 +142,51 @@ class AuthIntegrationTest extends IntegrationTestSupport {
 	}
 
 	@Test
-	void 옛_토큰을_다시_쓰면_401이고_그_관리자의_키가_모두_지워진다() throws Exception {
+	void 옛_토큰을_다시_쓰면_401이고_쓸_수_있는_토큰_키와_Set이_지워져_사용_처리된_키만_남는다() throws Exception {
 		// given
 		String oldToken = login().getResponse().getCookie("refresh_token").getValue();
-		postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", oldToken)).andExpect(status().isNoContent());
+		String newToken = postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", oldToken))
+			.andExpect(status().isNoContent())
+			.andReturn()
+			.getResponse()
+			.getCookie("refresh_token")
+			.getValue();
 
 		// when & then
 		postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", oldToken))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
-		assertThat(refreshKeys()).isEmpty();
+		assertThat(refreshKeys()).hasSize(1).allMatch(key -> key.matches("refresh_token:[0-9a-f]{64}"));
+		assertThat(redisTemplate.opsForHash().get(refreshKeys().iterator().next(), "used")).isEqualTo("1");
+		postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", newToken))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+	}
+
+	@Test
+	void 재발급을_여러_번_해도_Set에는_마지막_토큰의_해시_하나만_남는다() throws Exception {
+		// given
+		String token = login().getResponse().getCookie("refresh_token").getValue();
+
+		// when
+		for (int i = 0; i < 3; i++) {
+			token = postWithCsrf("/api/v1/auth/refresh", new Cookie("refresh_token", token))
+				.andExpect(status().isNoContent())
+				.andReturn()
+				.getResponse()
+				.getCookie("refresh_token")
+				.getValue();
+		}
+
+		// then
+		Long adminId = adminRepository.findByUsername("admin").orElseThrow().getId();
+		assertThat(redisTemplate.opsForSet().members("refresh_token:admin:" + adminId))
+			.containsExactly(sha256Hex(token));
+	}
+
+	private static String sha256Hex(String value) throws NoSuchAlgorithmException {
+		return HexFormat.of()
+			.formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
 	}
 
 	@Test

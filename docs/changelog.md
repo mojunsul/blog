@@ -284,3 +284,5 @@
   - 테스트 보강(#161): 백엔드 커버리지를 Gradle `jacoco` 플러그인으로 측정해 HTML 리포트만 만들고 기준치로 빌드를 실패시키지 않음, 측정해도 테스트하지 않는 코드를 위치(`클래스.메서드`·조건식)와 이유로 열거 (5장)
   - 메서드 파라미터 제약 실패(`HandlerMethodValidationException`)도 `400` `INVALID_INPUT`, `errors[].field`는 Java 파라미터 이름이라 요청 이름을 따로 주지 않음, 형식 오류(`?n=abc`)는 `errors` `[]` (9장)
   - 프론트엔드는 커버리지 도구를 두지 않음 (11장 '프론트엔드 테스트')
+- **v2.53**
+  - Refresh 토큰 관리자별 Set 정리(#170): `markUsed`가 `MARKED`면 Lua 스크립트 안에서 Set의 해시를 `SREM`(Set 키는 저장된 `adminId`로 스크립트 안에서 만들고 접두사·해시는 `ARGV`), `deleteByTokenHash`는 `HGET`한 `adminId`의 Set에서도 해시를 빼고 키가 없으면 아무것도 하지 않음. 사용 처리된 토큰 키는 재사용 감지용으로 TTL까지 남고 재사용 때 `deleteAllByAdminId`는 Set의 쓸 수 있는 토큰만 지움. 메모리 설명·Repository·통합 테스트 목록 갱신 (10-6)
