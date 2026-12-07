@@ -560,7 +560,7 @@ CI에서 프론트 이미지를 빌드할 때는 백엔드가 없다. `next buil
   - 검색어는 React가 텍스트로 이스케이프해 표시한다. `notFound()`의 상태 코드·`noindex`는 '글 목록 페이지'와 같다.
   - `%`·`_`·`&`·`#`·한글도 그대로 검색된다 (`URLSearchParams` 인코딩, 일반 문자 검색은 8-1).
 - **데이터**: `lib/api/posts.ts`의 `searchPosts(q, zeroBasedPage)`가 `/api/v1/posts?q=...&page=...`(`URLSearchParams`)를 호출한다. 오류는 '에러 처리'대로 그대로 던진다.
-  - 캐시하지 않는다(`'use cache'` 없음). 검색어는 사용자가 마음대로 넣는 값이라 캐시 키가 끝없이 늘고 같은 키를 다시 쓸 일이 적다. 기본 캐시는 프로세스 메모리 LRU 하나(`cacheMaxMemorySize`)를 글 목록·상세·`MarkdownRenderer`와 나눠 쓰므로, 검색 결과가 그 항목들을 밀어낼 수 있다. 백엔드 검색은 수백 건 `like`(8-1)라 매번 호출해도 작다. 운영에서 느리면 측정 후 다시 검토한다.
+  - 캐시하지 않는다(`'use cache'` 없음). 검색어는 사용자가 마음대로 넣는 값이라 캐시 키가 끝없이 늘고 같은 키를 다시 쓸 일이 적다. 기본 캐시는 프로세스 메모리 LRU 하나(`cacheMaxMemorySize`)를 글 목록·상세·`MarkdownRenderer`와 나눠 쓰므로, 검색 결과가 그 항목들을 밀어낼 수 있다. 백엔드 검색은 수백 건 `like`(8-1)라 매번 호출해도 작다. 한 IP의 반복 검색은 Nginx가 `/search`에서 제한한다 (12-4 `search` zone, 거절 화면은 Nginx 기본 `429` HTML). 운영에서 느리면 측정 후 다시 검토한다.
 - **색인 제외**: `search/page.tsx`에 `export const metadata = { robots: { index: false } }`를 둔다. 검색어마다 URL이 생기고 내용이 글 목록과 겹친다. 그 외 metadata는 'Metadata'.
 
 ### 카테고리·태그 페이지 (`/categories/{slug}`, `/tags/{name}`)
