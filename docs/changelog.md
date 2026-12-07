@@ -287,4 +287,4 @@
 - **v2.53**
   - Refresh 토큰 관리자별 Set 정리(#170): `markUsed`가 `MARKED`면 Lua 스크립트 안에서 Set의 해시를 `SREM`(Set 키는 저장된 `adminId`로 스크립트 안에서 만들고 접두사·해시는 `ARGV`), `deleteByTokenHash`는 `HGET`한 `adminId`의 Set에서도 해시를 빼고 키가 없으면 아무것도 하지 않음. 사용 처리된 토큰 키는 재사용 감지용으로 TTL까지 남고 재사용 때 `deleteAllByAdminId`는 Set의 쓸 수 있는 토큰만 지움. 메모리 설명·Repository·통합 테스트 목록 갱신 (10-6)
 - **v2.54**
-  - 검색 요청 수 제한(#171): `search` zone(`30r/m`, `burst=10 nodelay`, 키는 `q`가 있을 때만 IP인 `map $arg_q`)을 `location = /search`(새로 추가, frontend로 `proxy_buffering off`)와 `location /api/`(브라우저가 검색 API를 바로 불러 우회하지 못하게, `api` zone과 함께)에 건다. 거절은 Nginx 기본 `429` HTML, 확인 방법 추가 (12-4, 11장 '검색 페이지')
+  - 검색 요청 수 제한(#171): `search` zone(`30r/m`, `burst=10 nodelay`, 키는 값이 있는 `q`가 하나라도 있을 때만 IP인 `map $args`)을 `location = /search`(새로 추가, frontend로 `proxy_buffering off`)와 `location /api/`(브라우저가 검색 API를 바로 불러 우회하지 못하게, `api` zone과 함께)에 건다. 거절은 Nginx 기본 `429` HTML, 확인 방법 추가 (12-4, 11장 '검색 페이지')
